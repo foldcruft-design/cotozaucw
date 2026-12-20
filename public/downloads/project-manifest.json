@@ -2,8 +2,8 @@
   "projectName": "Koto — AI Companion",
   "packageName": "com.koto.companion",
   "zipUrl": "/downloads/koto-android-companion.zip",
-  "zipSizeBytes": 5860198,
-  "uncompressedBytes": 6626833,
+  "zipSizeBytes": 5860209,
+  "uncompressedBytes": 6626840,
   "fileCount": 103,
   "files": [
     {
@@ -124,7 +124,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/ModelDownloadManager.kt",
-      "sizeBytes": 15286
+      "sizeBytes": 15282
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/SmartModelRouter.kt",
@@ -204,7 +204,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/LocalModelsScreen.kt",
-      "sizeBytes": 33279
+      "sizeBytes": 33290
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/WidgetStudioScreen.kt",

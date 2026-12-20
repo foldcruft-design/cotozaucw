@@ -318,7 +318,7 @@ fun LocalModelsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     buildString {
-                        append(if (hardware.capabilities.nativeLoaded) "Нативный libkoto_llama.so загружен. " else "Нативная библиотека llama.cpp загружается только в собранном ARM64 APK. ")
+                        append(if (hardware.capabilities.nativeLibraryLoaded) "Нативный libkoto_llama.so загружен. " else "Нативная библиотека llama.cpp загружается только в собранном ARM64 APK. ")
                         append(if (hardware.capabilities.vulkanCompiled) "Vulkan скомпилирован (экспериментальный). " else "Бэкенд: CPU ARM64 NEON/FP16/DotProd (Vulkan/NPU отключены до явной сборки).")
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -554,7 +554,7 @@ private fun CatalogModelCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = when (compat) {
                         CompatibilityLevel.OPTIMAL -> g.oliveAccent
-                        CompatibilityLevel.HEAVY -> g.danger
+                        CompatibilityLevel.TOO_LARGE -> g.danger
                         else -> g.textSecondary
                     },
                     maxLines = 1

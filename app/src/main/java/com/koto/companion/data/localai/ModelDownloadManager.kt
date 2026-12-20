@@ -63,7 +63,7 @@ class ModelDownloadManager(
     private val jobs = mutableMapOf<String, Job>()
 
     val modelsDir: File
-        get() = File(context.getExternalFilesDir("models") ?: File(context.filesDir, "models")).apply {
+        get() = (context.getExternalFilesDir("models") ?: File(context.filesDir, "models")).apply {
             if (!exists()) mkdirs()
         }
 
