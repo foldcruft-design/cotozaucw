@@ -207,6 +207,13 @@ data class PendingConfirmation(
     val extraParam: String? = null
 )
 
+enum class WalkFrequency(val label: String, val minPauseMs: Long, val maxPauseMs: Long) {
+    OFF("Выкл", Long.MAX_VALUE, Long.MAX_VALUE),
+    RARE("Редко", 16_000L, 28_000L),
+    NORMAL("Обычно", 6_000L, 12_000L),
+    ACTIVE("Активно", 2_500L, 5_500L)
+}
+
 data class OverlaySettings(
     val enabled: Boolean = false,
     val scale: Float = 0.92f,
@@ -215,7 +222,21 @@ data class OverlaySettings(
     val autonomousWalk: Boolean = true,
     val sleepWhenIdle: Boolean = true,
     val disableOnFullscreen: Boolean = true,
-    val batterySaver: Boolean = false
+    val batterySaver: Boolean = false,
+    val smartGameMode: Boolean = true,
+    val excludedPackages: Set<String> = emptySet(),
+    val homeScreenOnly: Boolean = false,
+    val nightModeEnabled: Boolean = true,
+    val nightStartHour: Int = 23,
+    val nightEndHour: Int = 7,
+    val sleepOnScreenOff: Boolean = true,
+    val autoBatterySaver: Boolean = true,
+    val lowBatteryThreshold: Int = 20,
+    val respectDnd: Boolean = true,
+    val walkFrequency: WalkFrequency = WalkFrequency.NORMAL,
+    val proactiveHintsEnabled: Boolean = true,
+    val savedPosX: Int = -1,
+    val savedPosY: Int = -1
 )
 
 data class VoiceSettings(

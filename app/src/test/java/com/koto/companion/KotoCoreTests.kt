@@ -24,8 +24,19 @@ import com.koto.companion.domain.model.ToolRiskLevel
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import com.koto.companion.domain.model.OverlaySettings
+import com.koto.companion.domain.model.WalkFrequency
+import com.koto.companion.overlay.AdaptiveBehaviorEvaluator
 import com.koto.companion.overlay.AnimationController
 import com.koto.companion.overlay.MovementController
+import com.koto.companion.overlay.ProactiveAssistant
+import com.koto.companion.overlay.ProactiveEventKind
+import com.koto.companion.widgets.KotoGlassTokens
+import com.koto.companion.widgets.WidgetContrastMode
+import com.koto.companion.widgets.WidgetGlassStyle
+import com.koto.companion.widgets.WidgetSpecParser
+import com.koto.companion.widgets.WidgetTemplate
+import com.koto.companion.widgets.WidgetTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -312,5 +323,139 @@ class KotoCoreTests {
         assertFalse(safe.contains("AIzaSySecretKey"))
         assertFalse(safe.contains("sk-supersecretkey999"))
         assertTrue(safe.contains("[REDACTED]"))
+    }
+
+    @Test
+    fun widgetSpecParser_validatesSafeTemplatesAndClampsGlassBounds() {
+        val validJson = """
+            ```json
+            {
+              "template": "CHECKLIST",
+              "title": "Учёба",
+              "items": ["Алгебра", {"id":"2","label":"Физика","done":true}],
+              "style": {"opacity": 1.8, "cornerRadiusDp": 99, "tint": "GRAPHITE"}
+            }
+            ```
+        """.trimIndent()
+        val spec = WidgetSpecParser.parseFromAiJson(validJson)
+        assertNotNull(spec)
+        assertEquals(WidgetTemplate.CHECKLIST, spec?.template)
+        assertEquals(2, spec?.items?.size)
+        assertEquals(0.96f, spec?.style?.opacity)
+        assertEquals(32, spec?.style?.cornerRadiusDp)
+        assertEquals(WidgetTint.GRAPHITE, spec?.style?.tint)
+
+        val unsafe = """{"template":"EXEC_SHELL","title":"Hack"}"""
+        assertNull(WidgetSpecParser.parseFromAiJson(unsafe))
+    }
+
+    @Test
+    fun widgetSpecParser_generatesAllMajorTemplatesFromRussianPrompts() {
+        assertEquals(WidgetTemplate.WEATHER, WidgetSpecParser.generateFromPrompt("Сделай виджет погоды в Казани").template)
+        assertEquals(WidgetTemplate.HABITS, WidgetSpecParser.generateFromPrompt("Трекер привычек: вода, чтение").template)
+        assertEquals(WidgetTemplate.TIMER, WidgetSpecParser.generateFromPrompt("Таймер 25 мин").template)
+        assertEquals(WidgetTemplate.COUNTDOWN, WidgetSpecParser.generateFromPrompt("Обратный отсчёт 10 дней до отпуска").template)
+        assertEquals(WidgetTemplate.SCHEDULE, WidgetSpecParser.generateFromPrompt("Расписание уроков: математика, история").template)
+        assertEquals(WidgetTemplate.CALENDAR, WidgetSpecParser.generateFromPrompt("Календарь на неделю").template)
+        assertEquals(WidgetTemplate.PROGRESS, WidgetSpecParser.generateFromPrompt("Прогресс чтения книги").template)
+    }
+
+    @Test
+    fun kotoGlassTokens_adaptsContrastAndUsesZeroPurpleHues() {
+        val light = KotoGlassTokens.resolve(
+            WidgetGlassStyle(tint = WidgetTint.MILKY_WHITE, contrastMode = WidgetContrastMode.LIGHT_WALLPAPER),
+            systemDark = false
+        )
+        assertTrue(light.isLightSurface)
+
+        val dark = KotoGlassTokens.resolve(
+            WidgetGlassStyle(tint = WidgetTint.GRAPHITE, contrastMode = WidgetContrastMode.DARK_WALLPAPER),
+            systemDark = true
+        )
+        assertFalse(dark.isLightSurface)
+
+        // Verify accent red/blue channels stay muted olive/slate (never purple R>G && B>G)
+        listOf(light.accentArgb, dark.accentArgb).forEach { argb ->
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            assertFalse("Unexpected purple hue in accent", r > g + 15 && b > g + 15)
+        }
+    }
+
+    @Test
+    fun adaptiveBehavior_handlesGameModeNightScheduleScreenOffAndDnd() {
+        val settings = OverlaySettings(
+            enabled = true,
+            smartGameMode = true,
+            homeScreenOnly = false,
+            nightModeEnabled = true,
+            nightStartHour = 23,
+            nightEndHour = 7,
+            sleepOnScreenOff = true,
+            autoBatterySaver = true,
+            lowBatteryThreshold = 20,
+            respectDnd = true,
+            walkFrequency = WalkFrequency.NORMAL
+        )
+
+        val gameDecision = AdaptiveBehaviorEvaluator.evaluate(
+            settings = settings, isHiddenByUser = false, isScreenOn = true,
+            isInGame = true, isInExcludedApp = false, isOnHomeScreen = false,
+            currentHour = 14, batteryPercent = 80, isDndActive = false
+        )
+        assertFalse(gameDecision.shouldShowMascot)
+        assertFalse(gameDecision.shouldRunAnimations)
+
+        val screenOff = AdaptiveBehaviorEvaluator.evaluate(
+            settings = settings, isHiddenByUser = false, isScreenOn = false,
+            isInGame = false, isInExcludedApp = false, isOnHomeScreen = true,
+            currentHour = 14, batteryPercent = 80, isDndActive = false
+        )
+        assertFalse(screenOff.shouldRunAnimations)
+        assertTrue(screenOff.forceSleep)
+
+        val night = AdaptiveBehaviorEvaluator.evaluate(
+            settings = settings, isHiddenByUser = false, isScreenOn = true,
+            isInGame = false, isInExcludedApp = false, isOnHomeScreen = true,
+            currentHour = 2, batteryPercent = 80, isDndActive = false
+        )
+        assertTrue(night.shouldShowMascot)
+        assertTrue(night.forceSleep)
+        assertFalse(night.soundAllowed)
+        assertTrue(night.batterySaverEffective)
+
+        val dndLowBattery = AdaptiveBehaviorEvaluator.evaluate(
+            settings = settings, isHiddenByUser = false, isScreenOn = true,
+            isInGame = false, isInExcludedApp = false, isOnHomeScreen = true,
+            currentHour = 13, batteryPercent = 15, isDndActive = true
+        )
+        assertFalse(dndLowBattery.soundAllowed)
+        assertTrue(dndLowBattery.batterySaverEffective)
+    }
+
+    @Test
+    fun proactiveAssistant_throttlesSuggestionsWithoutSpamming() {
+        ProactiveAssistant.resetCooldownsForTest()
+        assertTrue(ProactiveAssistant.emit(ProactiveEventKind.SUGGESTION, "Совет", "Проверь задачи", nowMs = 1_000L))
+        assertFalse(ProactiveAssistant.emit(ProactiveEventKind.SUGGESTION, "Совет", "Дубль", nowMs = 20_000L))
+        assertTrue(ProactiveAssistant.emit(ProactiveEventKind.SUGGESTION, "Совет", "Позже", nowMs = 50 * 60_000L))
+    }
+
+    @Test
+    fun toolRegistry_includesAllSevenNewInteractiveTools() {
+        val required = listOf(
+            "create_widget",
+            "update_widget",
+            "delete_widget",
+            "create_reminder",
+            "create_timer",
+            "create_checklist",
+            "schedule_task"
+        )
+        required.forEach { name ->
+            assertNotNull("Missing tool $name", ToolRegistry.find(name))
+        }
+        assertEquals(ToolRiskLevel.CONFIRM_REQUIRED, ToolRegistry.find("delete_widget")?.riskLevel)
     }
 }

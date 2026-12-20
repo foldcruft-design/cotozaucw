@@ -13,6 +13,7 @@ import com.koto.companion.domain.model.GenerationParams
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.domain.model.PrivacySettings
 import com.koto.companion.domain.model.VoiceSettings
+import com.koto.companion.domain.model.WalkFrequency
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -31,6 +32,10 @@ class SettingsStore(private val context: Context) {
     }
 
     val overlaySettingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
+        val rawExcluded = prefs[KEY_OVERLAY_EXCLUDED_PKGS].orEmpty()
+        val excluded = rawExcluded.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val rawWalkFreq = prefs[KEY_OVERLAY_WALK_FREQ] ?: WalkFrequency.NORMAL.name
+        val walkFreq = runCatching { WalkFrequency.valueOf(rawWalkFreq) }.getOrDefault(WalkFrequency.NORMAL)
         OverlaySettings(
             enabled = prefs[KEY_OVERLAY_ENABLED] ?: false,
             scale = prefs[KEY_OVERLAY_SCALE] ?: 0.92f,
@@ -39,7 +44,21 @@ class SettingsStore(private val context: Context) {
             autonomousWalk = prefs[KEY_OVERLAY_WALK] ?: true,
             sleepWhenIdle = prefs[KEY_OVERLAY_SLEEP] ?: true,
             disableOnFullscreen = prefs[KEY_OVERLAY_DISABLE_FS] ?: true,
-            batterySaver = prefs[KEY_OVERLAY_BATTERY_SAVER] ?: false
+            batterySaver = prefs[KEY_OVERLAY_BATTERY_SAVER] ?: false,
+            smartGameMode = prefs[KEY_OVERLAY_GAME_MODE] ?: true,
+            excludedPackages = excluded,
+            homeScreenOnly = prefs[KEY_OVERLAY_HOME_ONLY] ?: false,
+            nightModeEnabled = prefs[KEY_OVERLAY_NIGHT_ENABLED] ?: true,
+            nightStartHour = prefs[KEY_OVERLAY_NIGHT_START] ?: 23,
+            nightEndHour = prefs[KEY_OVERLAY_NIGHT_END] ?: 7,
+            sleepOnScreenOff = prefs[KEY_OVERLAY_SLEEP_SCREEN_OFF] ?: true,
+            autoBatterySaver = prefs[KEY_OVERLAY_AUTO_BATTERY] ?: true,
+            lowBatteryThreshold = prefs[KEY_OVERLAY_BATTERY_THRESH] ?: 20,
+            respectDnd = prefs[KEY_OVERLAY_RESPECT_DND] ?: true,
+            walkFrequency = walkFreq,
+            proactiveHintsEnabled = prefs[KEY_OVERLAY_PROACTIVE] ?: true,
+            savedPosX = prefs[KEY_OVERLAY_POS_X] ?: -1,
+            savedPosY = prefs[KEY_OVERLAY_POS_Y] ?: -1
         )
     }
 
@@ -112,6 +131,27 @@ class SettingsStore(private val context: Context) {
             prefs[KEY_OVERLAY_SLEEP] = settings.sleepWhenIdle
             prefs[KEY_OVERLAY_DISABLE_FS] = settings.disableOnFullscreen
             prefs[KEY_OVERLAY_BATTERY_SAVER] = settings.batterySaver
+            prefs[KEY_OVERLAY_GAME_MODE] = settings.smartGameMode
+            prefs[KEY_OVERLAY_EXCLUDED_PKGS] = settings.excludedPackages.sorted().joinToString(",")
+            prefs[KEY_OVERLAY_HOME_ONLY] = settings.homeScreenOnly
+            prefs[KEY_OVERLAY_NIGHT_ENABLED] = settings.nightModeEnabled
+            prefs[KEY_OVERLAY_NIGHT_START] = settings.nightStartHour.coerceIn(0, 23)
+            prefs[KEY_OVERLAY_NIGHT_END] = settings.nightEndHour.coerceIn(0, 23)
+            prefs[KEY_OVERLAY_SLEEP_SCREEN_OFF] = settings.sleepOnScreenOff
+            prefs[KEY_OVERLAY_AUTO_BATTERY] = settings.autoBatterySaver
+            prefs[KEY_OVERLAY_BATTERY_THRESH] = settings.lowBatteryThreshold.coerceIn(5, 50)
+            prefs[KEY_OVERLAY_RESPECT_DND] = settings.respectDnd
+            prefs[KEY_OVERLAY_WALK_FREQ] = settings.walkFrequency.name
+            prefs[KEY_OVERLAY_PROACTIVE] = settings.proactiveHintsEnabled
+            if (settings.savedPosX >= 0) prefs[KEY_OVERLAY_POS_X] = settings.savedPosX
+            if (settings.savedPosY >= 0) prefs[KEY_OVERLAY_POS_Y] = settings.savedPosY
+        }
+    }
+
+    suspend fun saveMascotPosition(x: Int, y: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_OVERLAY_POS_X] = x.coerceAtLeast(0)
+            prefs[KEY_OVERLAY_POS_Y] = y.coerceAtLeast(0)
         }
     }
 
@@ -151,6 +191,20 @@ class SettingsStore(private val context: Context) {
         private val KEY_OVERLAY_SLEEP = booleanPreferencesKey("overlay_sleep")
         private val KEY_OVERLAY_DISABLE_FS = booleanPreferencesKey("overlay_disable_fs")
         private val KEY_OVERLAY_BATTERY_SAVER = booleanPreferencesKey("overlay_battery_saver")
+        private val KEY_OVERLAY_GAME_MODE = booleanPreferencesKey("overlay_game_mode")
+        private val KEY_OVERLAY_EXCLUDED_PKGS = stringPreferencesKey("overlay_excluded_pkgs")
+        private val KEY_OVERLAY_HOME_ONLY = booleanPreferencesKey("overlay_home_only")
+        private val KEY_OVERLAY_NIGHT_ENABLED = booleanPreferencesKey("overlay_night_enabled")
+        private val KEY_OVERLAY_NIGHT_START = intPreferencesKey("overlay_night_start")
+        private val KEY_OVERLAY_NIGHT_END = intPreferencesKey("overlay_night_end")
+        private val KEY_OVERLAY_SLEEP_SCREEN_OFF = booleanPreferencesKey("overlay_sleep_screen_off")
+        private val KEY_OVERLAY_AUTO_BATTERY = booleanPreferencesKey("overlay_auto_battery")
+        private val KEY_OVERLAY_BATTERY_THRESH = intPreferencesKey("overlay_battery_thresh")
+        private val KEY_OVERLAY_RESPECT_DND = booleanPreferencesKey("overlay_respect_dnd")
+        private val KEY_OVERLAY_WALK_FREQ = stringPreferencesKey("overlay_walk_freq")
+        private val KEY_OVERLAY_PROACTIVE = booleanPreferencesKey("overlay_proactive")
+        private val KEY_OVERLAY_POS_X = intPreferencesKey("overlay_pos_x")
+        private val KEY_OVERLAY_POS_Y = intPreferencesKey("overlay_pos_y")
         private val KEY_VOICE_RATE = floatPreferencesKey("voice_rate")
         private val KEY_VOICE_PITCH = floatPreferencesKey("voice_pitch")
         private val KEY_VOICE_NAME = stringPreferencesKey("voice_name")

@@ -8,4 +8,6 @@
     <string name="action_hide_mascot">Скрыть</string>
     <string name="action_stop_overlay">Выключить</string>
     <string name="action_open_chat">Открыть чат</string>
+    <string name="widget_koto_glass_label">Koto Glass</string>
+    <string name="widget_koto_glass_desc">Интерактивный виджет Koto из матового стекла</string>
 </resources>

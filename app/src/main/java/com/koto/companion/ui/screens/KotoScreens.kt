@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +96,7 @@ import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
 import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.MemoryCategory
+import com.koto.companion.domain.model.WalkFrequency
 import com.koto.companion.ui.components.KotoExpandableSection
 import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoPrimaryButton
@@ -113,7 +115,8 @@ import java.util.Locale
 fun HomeCompanionScreen(
     vm: KotoViewModel,
     onOpenChat: () -> Unit,
-    onOpenTools: () -> Unit
+    onOpenTools: () -> Unit,
+    onOpenWidgets: () -> Unit
 ) {
     val context = LocalContext.current
     val g = LocalKotoGlass.current
@@ -227,6 +230,15 @@ fun HomeCompanionScreen(
                     onClick = onOpenTools
                 )
             }
+        }
+
+        item {
+            KotoSecondaryButton(
+                text = "Виджеты Koto Glass",
+                icon = Icons.Outlined.Widgets,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenWidgets
+            )
         }
 
         item {
@@ -1180,6 +1192,77 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
                     valueRange = 0.4f..1f,
                     colors = SliderDefaults.colors(thumbColor = g.oliveAccent, activeTrackColor = g.oliveAccent)
                 )
+            }
+        }
+
+        item {
+            val installedApps by vm.launchableApps.collectAsState()
+            val hasUsage = vm.hasUsageStatsPermission()
+            KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Умный игровой режим и адаптация", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                Spacer(Modifier.height(6.dp))
+                SettingToggleRow("Скрывать в играх (Game Mode)", overlay.smartGameMode) {
+                    vm.updateOverlaySettings(overlay.copy(smartGameMode = it))
+                }
+                SettingToggleRow("Только на домашнем экране", overlay.homeScreenOnly) {
+                    vm.updateOverlaySettings(overlay.copy(homeScreenOnly = it))
+                }
+                SettingToggleRow("Сон при выключенном экране", overlay.sleepOnScreenOff) {
+                    vm.updateOverlaySettings(overlay.copy(sleepOnScreenOff = it))
+                }
+                SettingToggleRow("Ночной режим (${overlay.nightStartHour}:00–${overlay.nightEndHour}:00)", overlay.nightModeEnabled) {
+                    vm.updateOverlaySettings(overlay.copy(nightModeEnabled = it))
+                }
+                SettingToggleRow("Экономия при низком заряде (≤${overlay.lowBatteryThreshold}%)", overlay.autoBatterySaver) {
+                    vm.updateOverlaySettings(overlay.copy(autoBatterySaver = it))
+                }
+                SettingToggleRow("Тишина в режиме «Не беспокоить»", overlay.respectDnd) {
+                    vm.updateOverlaySettings(overlay.copy(respectDnd = it))
+                }
+                SettingToggleRow("Проактивные подсказки", overlay.proactiveHintsEnabled) {
+                    vm.updateOverlaySettings(overlay.copy(proactiveHintsEnabled = it))
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Частота перемещений", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                KotoSegmentedBar(
+                    items = WalkFrequency.entries.map { it.name to it.label },
+                    selectedId = overlay.walkFrequency.name,
+                    onSelect = { name ->
+                        vm.updateOverlaySettings(overlay.copy(walkFrequency = WalkFrequency.valueOf(name)))
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+                if (!hasUsage) {
+                    KotoSecondaryButton(
+                        text = "Разрешить Usage Access (локально)",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { vm.openUsageStatsSettings() }
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text(
+                    "Исключения приложений (${overlay.excludedPackages.size}): данные обрабатываются только локально на устройстве.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = g.textSecondary
+                )
+                Spacer(Modifier.height(6.dp))
+                installedApps.take(8).forEach { app ->
+                    val excluded = overlay.excludedPackages.contains(app.packageName)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { vm.toggleExcludedApp(app.packageName) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = excluded, onCheckedChange = { vm.toggleExcludedApp(app.packageName) })
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.label, color = g.textPrimary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(app.packageName, color = g.textSecondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
         }
 

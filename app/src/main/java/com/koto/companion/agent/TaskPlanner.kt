@@ -156,6 +156,42 @@ class TaskPlanner(
             add("web_search", "Поиск в интернете «$q»", args)
         }
 
+        if (lower.contains("виджет") || lower.contains("widget")) {
+            if (lower.contains("удали виджет") || lower.contains("delete widget")) {
+                val q = goal.replace(Regex("(?i)(удали виджет|delete widget)"), "").trim()
+                val args = buildJsonObject { put("query", q) }.toString()
+                add("delete_widget", "Удалить виджет «$q»", args)
+            } else {
+                val args = buildJsonObject { put("prompt", goal) }.toString()
+                add("create_widget", "Создать виджет Koto Glass", args)
+            }
+        } else if (lower.contains("чек-лист") || lower.contains("чеклист") || lower.contains("checklist")) {
+            val title = goal.substringBefore(":").replace(Regex("(?i)(создай|сделай)\\s+"), "").trim().ifEmpty { "Чек-лист" }
+            val args = buildJsonObject { put("title", title.take(40)) }.toString()
+            add("create_checklist", "Создать чек-лист «${title.take(28)}»", args)
+        } else if (lower.contains("таймер")) {
+            val mins = Regex("(\\d+)").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 5
+            val args = buildJsonObject {
+                put("label", goal.take(48))
+                put("minutes", mins.coerceIn(1, 720))
+            }.toString()
+            add("create_timer", "Создать таймер-виджет на $mins мин.", args)
+        } else if (lower.contains("напомни через") || lower.contains("напоминание")) {
+            val mins = Regex("(\\d+)").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 15
+            val args = buildJsonObject {
+                put("title", goal.take(60))
+                put("minutes", mins.coerceIn(1, 1440))
+            }.toString()
+            add("create_reminder", "Поставить напоминание через $mins мин.", args)
+        } else if (lower.contains("запланируй") || lower.contains("schedule")) {
+            val mins = Regex("(\\d+)").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 60
+            val args = buildJsonObject {
+                put("title", goal.take(60))
+                put("inMinutes", mins.coerceIn(1, 10080))
+            }.toString()
+            add("schedule_task", "Запланировать задачу на $mins мин.", args)
+        }
+
         return steps
     }
 }

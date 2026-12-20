@@ -127,6 +127,53 @@ object ToolRegistry {
             description = "Выполняет безопасный поиск краткой справки в интернете.",
             parametersSchema = """{"query":"string"}""",
             riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "create_widget",
+            description = "Создаёт интерактивный виджет Koto Glass (CHECKLIST, REMINDER, SCHEDULE, TIMER, COUNTDOWN, NOTE, PROGRESS, CALENDAR, HABITS, WEATHER) и сохраняет его в БД и Jetpack Glance.",
+            parametersSchema = """{"prompt":"string","template":"string?","title":"string?","tint":"string?","items":"string[]?","minutes":"int?","daysLeft":"int?","city":"string?"}""",
+            riskLevel = ToolRiskLevel.SAFE,
+            reversible = true
+        ),
+        ToolDefinition(
+            name = "update_widget",
+            description = "Обновляет заголовок, прозрачность, оттенок или элементы существующего виджета Koto Glass.",
+            parametersSchema = """{"widgetId":"long?","query":"string?","title":"string?","opacity":"float?","tint":"string?","showMascot":"bool?"}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "delete_widget",
+            description = "Удаляет виджет Koto Glass по ID или названию (требует подтверждения).",
+            parametersSchema = """{"widgetId":"long?","query":"string?"}""",
+            riskLevel = ToolRiskLevel.CONFIRM_REQUIRED
+        ),
+        ToolDefinition(
+            name = "create_reminder",
+            description = "Создаёт напоминание в БД задач и планирует уведомление через WorkManager.",
+            parametersSchema = """{"title":"string","minutes":"int"}""",
+            riskLevel = ToolRiskLevel.SAFE,
+            reversible = true
+        ),
+        ToolDefinition(
+            name = "create_timer",
+            description = "Создаёт интерактивный виджет-таймер Koto Glass и запускает уведомление о завершении.",
+            parametersSchema = """{"label":"string","minutes":"int"}""",
+            riskLevel = ToolRiskLevel.SAFE,
+            reversible = true
+        ),
+        ToolDefinition(
+            name = "create_checklist",
+            description = "Создаёт виджет списка задач с чекбоксами и синхронизирует пункты с локальной базой задач.",
+            parametersSchema = """{"title":"string","items":"string[]"}""",
+            riskLevel = ToolRiskLevel.SAFE,
+            reversible = true
+        ),
+        ToolDefinition(
+            name = "schedule_task",
+            description = "Планирует задачу на указанное время и ставит проактивное напоминание.",
+            parametersSchema = """{"title":"string","inMinutes":"int","category":"string?"}""",
+            riskLevel = ToolRiskLevel.SAFE,
+            reversible = true
         )
     )
 

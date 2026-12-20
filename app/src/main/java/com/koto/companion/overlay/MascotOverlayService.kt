@@ -4,13 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -32,13 +36,15 @@ import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.voice.KotoVoiceEngine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 /**
- * Fullscreen desktop screen-pet service using official Android WindowManager TYPE_APPLICATION_OVERLAY.
- * - Zero rectangular background; touches outside Koto pass through to the launcher and apps.
- * - Continues operating when app is minimized.
- * - Autonomous walking, sitting, napping, petting/purr, dragging, and long-press context menu.
- * - Opens compact FloatingChatWindow beside Koto directly on the desktop.
+ * Optimized desktop screen-pet service using Android WindowManager TYPE_APPLICATION_OVERLAY.
+ * - Smart Game Mode & excluded apps monitor via UsageStatsManager (local-only, user-granted).
+ * - Adaptive behavior: night sleep schedule, screen-off sleep, low-battery saver, DND mute,
+ *   configurable walk frequency, home-screen-only mode, persisted position.
+ * - Proactive glass speech bubble for reminders, completed timers, and task summaries.
+ * - Zero CPU animation loop when hidden or screen is off.
  */
 class MascotOverlayService : LifecycleService() {
 
@@ -48,51 +54,117 @@ class MascotOverlayService : LifecycleService() {
     private lateinit var renderer: MascotRenderer
     private lateinit var chatWindow: FloatingChatWindow
     private lateinit var voiceEngine: KotoVoiceEngine
+    private lateinit var gameModeMonitor: GameModeMonitor
 
     private var mascotParams: WindowManager.LayoutParams? = null
     private var menuView: LinearLayout? = null
+    private var bubbleView: LinearLayout? = null
     private var isHiddenByUser = false
+    private var isScreenOn = true
+    private var batteryPercent = 100
     private var currentSettings = OverlaySettings()
+    private var lastDecision = AdaptiveDecision(
+        shouldShowMascot = true,
+        shouldRunAnimations = true,
+        forceSleep = false,
+        soundAllowed = true,
+        batterySaverEffective = false
+    )
+    private var frameLoopScheduled = false
+    private var appMonitorScheduled = false
 
     private val frameHandler = Handler(Looper.getMainLooper())
     private var lastFrameMs = System.currentTimeMillis()
+
+    private val systemStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenOn = false
+                    reevaluateAdaptiveState(forcePkgCheck = false)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenOn = true
+                    reevaluateAdaptiveState(forcePkgCheck = true)
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                    if (level >= 0 && scale > 0) {
+                        batteryPercent = (level * 100) / scale
+                    }
+                }
+            }
+        }
+    }
+
     private val hideRestoreRunnable = Runnable {
         if (isHiddenByUser) {
             isHiddenByUser = false
-            renderer.visibility = View.VISIBLE
+            reevaluateAdaptiveState(forcePkgCheck = true)
             updateNotification()
+        }
+    }
+
+    private val dismissBubbleRunnable = Runnable {
+        dismissProactiveBubble()
+    }
+
+    private val appMonitorRunnable = object : Runnable {
+        override fun run() {
+            if (!isScreenOn) {
+                appMonitorScheduled = false
+                return
+            }
+            reevaluateAdaptiveState(forcePkgCheck = true)
+            val delay = if (lastDecision.batterySaverEffective) 4_000L else 2_000L
+            frameHandler.postDelayed(this, delay)
         }
     }
 
     private val frameTickRunnable = object : Runnable {
         override fun run() {
+            frameLoopScheduled = false
+            if (!lastDecision.shouldRunAnimations || !lastDecision.shouldShowMascot) {
+                return
+            }
+
             val now = System.currentTimeMillis()
             val dtSec = ((now - lastFrameMs) / 1000f).coerceIn(0.01f, 0.25f)
             lastFrameMs = now
 
-            if (!isHiddenByUser) {
-                val dm = resources.displayMetrics
-                val mp = mascotParams
-                if (mp != null) {
-                    val moved = movementController.step(
-                        dtSec = dtSec,
-                        screenW = dm.widthPixels,
-                        screenH = dm.heightPixels,
-                        mascotSize = mp.width,
-                        autonomousWalk = currentSettings.autonomousWalk && !chatWindow.isShowing(),
-                        sleepWhenIdle = currentSettings.sleepWhenIdle
-                    )
-                    if (moved != null) {
-                        mp.x = moved.first
-                        mp.y = moved.second
-                        runCatching { windowManager.updateViewLayout(renderer, mp) }
-                    }
-                }
-                val tf = animationController.tick(dtSec, currentSettings.batterySaver)
-                renderer.updateFrame(tf)
+            if (lastDecision.forceSleep && animationController.currentState != MascotState.SLEEP) {
+                animationController.setState(MascotState.SLEEP)
             }
 
-            val intervalMs = if (currentSettings.batterySaver) 66L else 33L
+            val dm = resources.displayMetrics
+            val mp = mascotParams
+            if (mp != null) {
+                val moved = movementController.step(
+                    dtSec = dtSec,
+                    screenW = dm.widthPixels,
+                    screenH = dm.heightPixels,
+                    mascotSize = mp.width,
+                    autonomousWalk = AdaptiveBehaviorEvaluator.shouldAutonomousWalk(currentSettings, lastDecision) && !chatWindow.isShowing(),
+                    sleepWhenIdle = currentSettings.sleepWhenIdle || lastDecision.forceSleep,
+                    walkFrequency = currentSettings.walkFrequency
+                )
+                if (moved != null) {
+                    mp.x = moved.first
+                    mp.y = moved.second
+                    runCatching { windowManager.updateViewLayout(renderer, mp) }
+                }
+            }
+
+            val tf = animationController.tick(dtSec, lastDecision.batterySaverEffective)
+            renderer.updateFrame(tf)
+
+            val intervalMs = when {
+                lastDecision.forceSleep -> 120L
+                lastDecision.batterySaverEffective -> 66L
+                else -> 33L
+            }
+            frameLoopScheduled = true
             frameHandler.postDelayed(this, intervalMs)
         }
     }
@@ -108,6 +180,7 @@ class MascotOverlayService : LifecycleService() {
         animationController = AnimationController()
         movementController = MovementController(animationController)
         voiceEngine = KotoVoiceEngine(this)
+        gameModeMonitor = GameModeMonitor(this)
         ensureNotificationChannel()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -120,6 +193,8 @@ class MascotOverlayService : LifecycleService() {
             startForeground(NOTIFICATION_ID, buildNotification())
         }
 
+        registerSystemReceivers()
+
         val app = application as KotoApplication
         chatWindow = FloatingChatWindow(
             context = this,
@@ -131,7 +206,9 @@ class MascotOverlayService : LifecycleService() {
                 }
             },
             onMicClick = { onResult ->
-                voiceEngine.startListening(onResult)
+                if (lastDecision.soundAllowed) {
+                    voiceEngine.startListening(onResult)
+                }
             },
             onCancelAgent = {
                 app.agentEngine.stopCurrentTask()
@@ -149,6 +226,7 @@ class MascotOverlayService : LifecycleService() {
             onSingleTap = {
                 movementController.onUserInteracted()
                 dismissContextMenu()
+                dismissProactiveBubble()
                 if (chatWindow.isShowing()) {
                     chatWindow.hide()
                 } else {
@@ -160,15 +238,18 @@ class MascotOverlayService : LifecycleService() {
             },
             onPetted = {
                 movementController.onUserInteracted()
+                dismissProactiveBubble()
             },
             onLongPress = {
                 movementController.onUserInteracted()
+                dismissProactiveBubble()
                 showContextMenu()
             },
             onDragStart = {
                 movementController.onUserInteracted()
                 movementController.paused = true
                 dismissContextMenu()
+                dismissProactiveBubble()
                 animationController.setState(MascotState.SURPRISE)
             },
             onDragBy = { dx, dy ->
@@ -181,12 +262,15 @@ class MascotOverlayService : LifecycleService() {
             },
             onDragEnd = {
                 val mp = mascotParams
-                if (mp != null && currentSettings.snapToEdge) {
-                    val dm = resources.displayMetrics
-                    val (nx, ny) = movementController.nudgeToNearestEdge(dm.widthPixels, mp.width)
-                    mp.x = nx
-                    mp.y = ny
-                    runCatching { windowManager.updateViewLayout(renderer, mp) }
+                if (mp != null) {
+                    if (currentSettings.snapToEdge) {
+                        val dm = resources.displayMetrics
+                        val (nx, ny) = movementController.nudgeToNearestEdge(dm.widthPixels, mp.width)
+                        mp.x = nx
+                        mp.y = ny
+                        runCatching { windowManager.updateViewLayout(renderer, mp) }
+                    }
+                    persistPosition(mp.x, mp.y)
                 }
                 movementController.paused = chatWindow.isShowing()
                 animationController.setState(MascotState.IDLE_BREATHING)
@@ -199,6 +283,7 @@ class MascotOverlayService : LifecycleService() {
             app.settingsStore.overlaySettingsFlow.collectLatest { settings ->
                 currentSettings = settings
                 applySettings(settings)
+                reevaluateAdaptiveState(forcePkgCheck = true)
             }
         }
         lifecycleScope.launch {
@@ -210,15 +295,117 @@ class MascotOverlayService : LifecycleService() {
                     animationController.setState(MascotState.SAD, 2.2f)
                 } else if (snap.summary.isNotBlank()) {
                     animationController.setState(MascotState.JOY, 2.2f)
+                    if (currentSettings.proactiveHintsEnabled && !chatWindow.isShowing()) {
+                        showProactiveBubble("Готово", snap.summary)
+                    }
                 }
                 if (chatWindow.isShowing()) {
                     chatWindow.renderAgentSnapshot(snap)
                 }
             }
         }
+        lifecycleScope.launch {
+            ProactiveAssistant.events.collectLatest { msg ->
+                if (!currentSettings.proactiveHintsEnabled || !lastDecision.shouldShowMascot) return@collectLatest
+                animationController.setState(
+                    if (msg.kind == ProactiveEventKind.TIMER_DONE) MascotState.JOY else MascotState.CURIOUS,
+                    2.0f
+                )
+                showProactiveBubble(msg.title, msg.body)
+                if (lastDecision.soundAllowed && msg.kind == ProactiveEventKind.TIMER_DONE) {
+                    voiceEngine.speak("${msg.title}. ${msg.body}")
+                }
+            }
+        }
 
         lastFrameMs = System.currentTimeMillis()
-        frameHandler.post(frameTickRunnable)
+        reevaluateAdaptiveState(forcePkgCheck = true)
+        scheduleAppMonitor()
+    }
+
+    private fun registerSystemReceivers() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        runCatching { registerReceiver(systemStateReceiver, filter) }
+    }
+
+    private fun scheduleAppMonitor() {
+        if (appMonitorScheduled) return
+        appMonitorScheduled = true
+        frameHandler.postDelayed(appMonitorRunnable, 1_500L)
+    }
+
+    private fun ensureFrameLoopRunning() {
+        if (!frameLoopScheduled && lastDecision.shouldRunAnimations && lastDecision.shouldShowMascot) {
+            lastFrameMs = System.currentTimeMillis()
+            frameLoopScheduled = true
+            frameHandler.post(frameTickRunnable)
+        }
+    }
+
+    private fun stopFrameLoop() {
+        frameHandler.removeCallbacks(frameTickRunnable)
+        frameLoopScheduled = false
+    }
+
+    private fun reevaluateAdaptiveState(forcePkgCheck: Boolean) {
+        val fgPkg = if (forcePkgCheck && isScreenOn && (
+                currentSettings.smartGameMode ||
+                    currentSettings.excludedPackages.isNotEmpty() ||
+                    currentSettings.homeScreenOnly
+                )
+        ) {
+            gameModeMonitor.getForegroundPackage()
+        } else {
+            null
+        }
+        val inGame = fgPkg != null && gameModeMonitor.isGamePackage(fgPkg)
+        val inExcluded = fgPkg != null && currentSettings.excludedPackages.contains(fgPkg)
+        val onHome = fgPkg == null || gameModeMonitor.isDefaultLauncher(fgPkg)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val dndActive = nm != null && nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+
+        val prev = lastDecision
+        lastDecision = AdaptiveBehaviorEvaluator.evaluate(
+            settings = currentSettings,
+            isHiddenByUser = isHiddenByUser,
+            isScreenOn = isScreenOn,
+            isInGame = inGame,
+            isInExcludedApp = inExcluded,
+            isOnHomeScreen = onHome,
+            currentHour = hour,
+            batteryPercent = batteryPercent,
+            isDndActive = dndActive
+        )
+
+        if (!lastDecision.shouldShowMascot) {
+            renderer.visibility = View.GONE
+            chatWindow.hide()
+            dismissContextMenu()
+            dismissProactiveBubble()
+            stopFrameLoop()
+        } else {
+            renderer.visibility = View.VISIBLE
+            ensureFrameLoopRunning()
+        }
+
+        if (isScreenOn && !appMonitorScheduled) {
+            scheduleAppMonitor()
+        }
+
+        if (prev.hideReason != lastDecision.hideReason) {
+            updateNotification()
+        }
+    }
+
+    private fun persistPosition(x: Int, y: Int) {
+        lifecycleScope.launch {
+            (application as KotoApplication).settingsStore.saveMascotPosition(x, y)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -226,11 +413,7 @@ class MascotOverlayService : LifecycleService() {
         when (intent?.action) {
             ACTION_TOGGLE_VISIBILITY -> {
                 isHiddenByUser = !isHiddenByUser
-                renderer.visibility = if (isHiddenByUser) View.GONE else View.VISIBLE
-                if (isHiddenByUser) {
-                    chatWindow.hide()
-                    dismissContextMenu()
-                }
+                reevaluateAdaptiveState(forcePkgCheck = true)
                 updateNotification()
             }
             ACTION_TOGGLE_SLEEP -> {
@@ -245,7 +428,7 @@ class MascotOverlayService : LifecycleService() {
                 val mp = mascotParams
                 if (mp != null && !chatWindow.isShowing()) {
                     isHiddenByUser = false
-                    renderer.visibility = View.VISIBLE
+                    reevaluateAdaptiveState(forcePkgCheck = false)
                     movementController.paused = true
                     chatWindow.show(mp.x, mp.y, mp.width)
                 }
@@ -275,6 +458,15 @@ class MascotOverlayService : LifecycleService() {
         val density = resources.displayMetrics.density
         val dm = resources.displayMetrics
         val sizePx = (BASE_SIZE_DP * currentSettings.scale * density).toInt().coerceIn(88, 340)
+        val defaultX = (dm.widthPixels - sizePx - (18 * density).toInt()).coerceAtLeast(16)
+        val defaultY = (dm.heightPixels * 0.56f).toInt()
+        val initialX = if (currentSettings.savedPosX >= 0) {
+            currentSettings.savedPosX.coerceIn(0, (dm.widthPixels - sizePx).coerceAtLeast(0))
+        } else defaultX
+        val initialY = if (currentSettings.savedPosY >= 0) {
+            currentSettings.savedPosY.coerceIn(0, (dm.heightPixels - sizePx).coerceAtLeast(0))
+        } else defaultY
+
         val lp = WindowManager.LayoutParams(
             sizePx,
             sizePx,
@@ -285,8 +477,8 @@ class MascotOverlayService : LifecycleService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (dm.widthPixels - sizePx - (18 * density).toInt()).coerceAtLeast(16)
-            y = (dm.heightPixels * 0.56f).toInt()
+            x = initialX
+            y = initialY
         }
         mascotParams = lp
         movementController.setPosition(lp.x, lp.y)
@@ -303,19 +495,81 @@ class MascotOverlayService : LifecycleService() {
         runCatching { windowManager.updateViewLayout(renderer, mp) }
     }
 
+    private fun showProactiveBubble(title: String, body: String) {
+        dismissProactiveBubble()
+        val mp = mascotParams ?: return
+        if (!lastDecision.shouldShowMascot) return
+        val dm = resources.displayMetrics
+        val density = dm.density
+        val bubbleW = (224 * density).toInt().coerceAtMost(dm.widthPixels - (32 * density).toInt())
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = 20 * density
+                setColor(0xE81C2128.toInt())
+                setStroke((1 * density).toInt(), 0x45FFFFFF)
+            }
+            elevation = 10 * density
+            setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
+            setOnClickListener {
+                dismissProactiveBubble()
+                if (!chatWindow.isShowing()) {
+                    movementController.paused = true
+                    chatWindow.show(mp.x, mp.y, mp.width)
+                }
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            setTextColor(0xFFE7ECF2.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            maxLines = 1
+        })
+        card.addView(TextView(this).apply {
+            text = body.take(110)
+            setTextColor(0xFFB8C0CC.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 2
+        })
+
+        val lp = WindowManager.LayoutParams(
+            bubbleW,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (mp.x - (bubbleW - mp.width) / 2).coerceIn(16, (dm.widthPixels - bubbleW - 16).coerceAtLeast(16))
+            y = (mp.y - (74 * density).toInt()).coerceAtLeast((44 * density).toInt())
+        }
+        bubbleView = card
+        runCatching { windowManager.addView(card, lp) }
+        frameHandler.removeCallbacks(dismissBubbleRunnable)
+        frameHandler.postDelayed(dismissBubbleRunnable, 6_500L)
+    }
+
+    private fun dismissProactiveBubble() {
+        frameHandler.removeCallbacks(dismissBubbleRunnable)
+        bubbleView?.let { runCatching { windowManager.removeView(it) } }
+        bubbleView = null
+    }
+
     private fun showContextMenu() {
         dismissContextMenu()
         val mp = mascotParams ?: return
         val dm = resources.displayMetrics
         val density = dm.density
-        val menuW = (196 * density).toInt()
+        val menuW = (204 * density).toInt()
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = 18 * density
+                cornerRadius = 20 * density
                 setColor(0xEE1A1E24.toInt())
-                setStroke((1 * density).toInt(), 0x32FFFFFF)
+                setStroke((1 * density).toInt(), 0x3AFFFFFF)
             }
             elevation = 12 * density
             setPadding((8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt(), (8 * density).toInt())
@@ -335,14 +589,23 @@ class MascotOverlayService : LifecycleService() {
                 mp.x = nx
                 mp.y = ny
                 runCatching { windowManager.updateViewLayout(renderer, mp) }
+                persistPosition(nx, ny)
             },
             "Увеличить размер" to { updateScale(+0.14f) },
             "Уменьшить размер" to { updateScale(-0.14f) },
             "Скрыть на 5 минут" to {
                 isHiddenByUser = true
-                renderer.visibility = View.GONE
+                reevaluateAdaptiveState(forcePkgCheck = false)
                 frameHandler.postDelayed(hideRestoreRunnable, 5 * 60_000L)
                 updateNotification()
+            },
+            "Открыть виджеты" to {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(com.koto.companion.widgets.EXTRA_OPEN_WIDGETS, true)
+                    }
+                )
             },
             "Открыть приложение" to {
                 startActivity(
@@ -365,7 +628,7 @@ class MascotOverlayService : LifecycleService() {
                 text = label
                 setTextColor(if (label.startsWith("Отключить")) 0xFFE07A7A.toInt() else Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+                setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
                 setOnClickListener {
                     dismissContextMenu()
                     action()
@@ -382,7 +645,7 @@ class MascotOverlayService : LifecycleService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = (mp.x - (menuW - mp.width) / 2).coerceIn(16, (dm.widthPixels - menuW - 16).coerceAtLeast(16))
-            y = (mp.y - (260 * density).toInt()).coerceAtLeast((48 * density).toInt())
+            y = (mp.y - (290 * density).toInt()).coerceAtLeast((48 * density).toInt())
         }
         menuView = card
         runCatching { windowManager.addView(card, lp) }
@@ -429,10 +692,11 @@ class MascotOverlayService : LifecycleService() {
             this, 3, Intent(this, MascotOverlayService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val subtitle = lastDecision.hideReason ?: if (isHiddenByUser) "Маскот временно скрыт" else "Нажмите для чата · удерживайте для меню"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle("Koto на рабочем столе")
-            .setContentText(if (isHiddenByUser) "Маскот временно скрыт" else "Нажмите на Koto для чата · удерживайте для меню")
+            .setContentText(subtitle)
             .setContentIntent(openApp)
             .addAction(0, if (isHiddenByUser) "Показать" else "Скрыть", toggle)
             .addAction(0, "Остановить", stop)
@@ -447,7 +711,10 @@ class MascotOverlayService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        stopFrameLoop()
         frameHandler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(systemStateReceiver) }
+        dismissProactiveBubble()
         dismissContextMenu()
         chatWindow.hide()
         runCatching { windowManager.removeView(renderer) }

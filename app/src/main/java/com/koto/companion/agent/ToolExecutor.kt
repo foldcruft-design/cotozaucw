@@ -6,15 +6,28 @@ import com.koto.companion.data.local.TaskEntity
 import com.koto.companion.domain.model.UndoRecord
 import com.koto.companion.domain.tools.CalendarAndAppsHelper
 import com.koto.companion.domain.tools.SafFileManager
+import com.koto.companion.overlay.ProactiveAssistant
+import com.koto.companion.overlay.ProactiveEventKind
 import com.koto.companion.service.ReminderWorker
+import com.koto.companion.widgets.KotoWidgetManager
+import com.koto.companion.widgets.WidgetGlassStyle
+import com.koto.companion.widgets.WidgetItem
+import com.koto.companion.widgets.WidgetSpec
+import com.koto.companion.widgets.WidgetSpecParser
+import com.koto.companion.widgets.WidgetTemplate
+import com.koto.companion.widgets.WidgetTint
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -226,6 +239,143 @@ class ToolExecutor(
                     ToolExecutionResult(ok, if (ok) "Открываю «${app.label}»." else "Android заблокировал запуск приложения.")
                 }
                 "web_search" -> webSearch(str("query"))
+                "create_widget" -> {
+                    val parsed = args?.let { WidgetSpecParser.parseJsonObject(it) }
+                    val spec = parsed ?: WidgetSpecParser.generateFromPrompt(
+                        str("prompt").ifBlank { str("title").ifBlank { "Список задач" } }
+                    )
+                    val id = KotoWidgetManager.saveWidget(context, db, spec)
+                    ProactiveAssistant.emit(
+                        ProactiveEventKind.AGENT_RESULT,
+                        "Виджет создан",
+                        "«${spec.title}» добавлен в Koto Glass"
+                    )
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Создан виджет Koto Glass «${spec.title}» (${spec.template.label}).",
+                        createdId = id.toString(),
+                        undo = UndoRecord("delete_widget", id.toString())
+                    )
+                }
+                "update_widget" -> {
+                    val reqId = args?.get("widgetId")?.jsonPrimitive?.longOrNull
+                    val query = str("query").lowercase()
+                    val existing = when {
+                        reqId != null -> KotoWidgetManager.getById(db, reqId)
+                        query.isNotBlank() -> KotoWidgetManager.getAll(db).firstOrNull {
+                            it.title.lowercase().contains(query) || it.template.label.lowercase().contains(query)
+                        }
+                        else -> KotoWidgetManager.getAll(db).firstOrNull()
+                    } ?: return ToolExecutionResult(false, "Виджет для обновления не найден.")
+
+                    val newTitle = str("title").ifBlank { existing.title }
+                    val newOpacity = args?.get("opacity")?.jsonPrimitive?.floatOrNull ?: existing.style.opacity
+                    val newTint = str("tint").uppercase().let { t ->
+                        runCatching { WidgetTint.valueOf(t) }.getOrNull()
+                    } ?: existing.style.tint
+                    val showMascot = args?.get("showMascot")?.jsonPrimitive?.booleanOrNull ?: existing.style.showMascot
+
+                    val updated = existing.copy(
+                        title = newTitle,
+                        style = existing.style.copy(opacity = newOpacity, tint = newTint, showMascot = showMascot)
+                    )
+                    val savedId = KotoWidgetManager.saveWidget(context, db, updated)
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Виджет «${updated.title}» обновлён.",
+                        createdId = savedId.toString()
+                    )
+                }
+                "delete_widget" -> {
+                    val reqId = args?.get("widgetId")?.jsonPrimitive?.longOrNull
+                    val query = str("query").lowercase()
+                    val target = when {
+                        reqId != null -> KotoWidgetManager.getById(db, reqId)
+                        query.isNotBlank() -> KotoWidgetManager.getAll(db).firstOrNull {
+                            it.title.lowercase().contains(query)
+                        }
+                        else -> null
+                    } ?: return ToolExecutionResult(false, "Виджет для удаления не найден.")
+                    KotoWidgetManager.deleteWidget(context, db, target.id)
+                    ToolExecutionResult(true, "Виджет «${target.title}» удалён.")
+                }
+                "create_reminder" -> {
+                    val title = str("title").ifEmpty { "Напоминание" }
+                    val mins = (intVal("minutes") ?: 15).coerceAtLeast(1)
+                    val due = System.currentTimeMillis() + mins * 60_000L
+                    val id = db.taskDao().upsert(
+                        TaskEntity(title = title, dueAtMillis = due, category = "Напоминание")
+                    )
+                    ReminderWorker.schedule(context, "Koto напоминает", title, mins * 60L)
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Напоминание «$title» поставлено на $mins мин.",
+                        createdId = id.toString(),
+                        undo = UndoRecord("delete_task", id.toString())
+                    )
+                }
+                "create_timer" -> {
+                    val mins = (intVal("minutes") ?: 10).coerceIn(1, 720)
+                    val label = str("label").ifEmpty { "Таймер $mins мин." }
+                    val secs = mins * 60L
+                    val spec = WidgetSpec(
+                        title = label,
+                        subtitle = "$mins мин.",
+                        template = WidgetTemplate.TIMER,
+                        timerDurationSeconds = secs,
+                        timerRemainingSeconds = secs,
+                        timerRunning = true,
+                        timerUpdatedAtMillis = System.currentTimeMillis(),
+                        style = WidgetGlassStyle(tint = WidgetTint.SLATE_MIST)
+                    )
+                    val id = KotoWidgetManager.saveWidget(context, db, spec)
+                    ReminderWorker.schedule(context, "Таймер Koto", label, secs)
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Таймер «$label» ($mins мин.) запущен и добавлен как виджет.",
+                        createdId = id.toString(),
+                        undo = UndoRecord("delete_widget", id.toString())
+                    )
+                }
+                "create_checklist" -> {
+                    val title = str("title").ifEmpty { "Список задач" }
+                    val rawItems = runCatching {
+                        args?.get("items")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+                    }.getOrNull().orEmpty().filter { it.isNotBlank() }
+                    val finalItems = rawItems.ifEmpty { listOf("Шаг 1", "Шаг 2", "Шаг 3") }
+                    finalItems.forEach { label ->
+                        db.taskDao().upsert(TaskEntity(title = label, category = title))
+                    }
+                    val spec = WidgetSpec(
+                        title = title,
+                        subtitle = "0/${finalItems.size} выполнено",
+                        template = WidgetTemplate.CHECKLIST,
+                        items = finalItems.mapIndexed { i, label -> WidgetItem("c_${i + 1}", label) },
+                        progressTotal = finalItems.size,
+                        style = WidgetGlassStyle(tint = WidgetTint.GRAPHITE)
+                    )
+                    val id = KotoWidgetManager.saveWidget(context, db, spec)
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Чек-лист «$title» (${finalItems.size} п.) создан и синхронизирован с задачами.",
+                        createdId = id.toString(),
+                        undo = UndoRecord("delete_widget", id.toString())
+                    )
+                }
+                "schedule_task" -> {
+                    val title = str("title").ifEmpty { "Запланированное дело" }
+                    val inMins = (intVal("inMinutes") ?: 60).coerceAtLeast(1)
+                    val cat = str("category").ifEmpty { "Расписание" }
+                    val due = System.currentTimeMillis() + inMins * 60_000L
+                    val id = db.taskDao().upsert(TaskEntity(title = title, dueAtMillis = due, category = cat))
+                    ReminderWorker.schedule(context, "Пора: $title", "Запланированное дело Koto", inMins * 60L)
+                    ToolExecutionResult(
+                        success = true,
+                        message = "Задача «$title» запланирована через $inMins мин.",
+                        createdId = id.toString(),
+                        undo = UndoRecord("delete_task", id.toString())
+                    )
+                }
                 else -> ToolExecutionResult(false, "Неизвестный инструмент: $toolName")
             }
         } catch (e: Exception) {

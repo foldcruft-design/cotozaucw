@@ -1,6 +1,7 @@
 package com.koto.companion.overlay
 
 import com.koto.companion.domain.model.MascotState
+import com.koto.companion.domain.model.WalkFrequency
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.random.Random
@@ -58,9 +59,10 @@ class MovementController(
         mascotSize: Int,
         autonomousWalk: Boolean,
         sleepWhenIdle: Boolean,
-        speedPxPerSec: Float = 54f
+        speedPxPerSec: Float = 54f,
+        walkFrequency: WalkFrequency = WalkFrequency.NORMAL
     ): Pair<Int, Int>? {
-        if (paused || !autonomousWalk) return null
+        if (paused || !autonomousWalk || walkFrequency == WalkFrequency.OFF) return null
 
         val now = System.currentTimeMillis()
         val maxX = (screenW - mascotSize - 16).coerceAtLeast(16)
@@ -92,7 +94,7 @@ class MovementController(
                 in 5..8 -> {
                     behavior = Behavior.SIT
                     animationController.setState(MascotState.IDLE_BREATHING)
-                    nextDecisionAtMs = now + Random.nextLong(5_500L, 10_000L)
+                    nextDecisionAtMs = now + Random.nextLong(walkFrequency.minPauseMs, walkFrequency.maxPauseMs)
                 }
                 else -> {
                     if (sleepWhenIdle) {
@@ -102,7 +104,7 @@ class MovementController(
                     } else {
                         behavior = Behavior.SIT
                         animationController.setState(MascotState.STRETCH, 2.0f)
-                        nextDecisionAtMs = now + 6_000L
+                        nextDecisionAtMs = now + walkFrequency.minPauseMs
                     }
                 }
             }
@@ -118,7 +120,7 @@ class MovementController(
             currentY = targetY.toFloat()
             behavior = Behavior.SIT
             animationController.setState(MascotState.IDLE_BREATHING)
-            nextDecisionAtMs = now + Random.nextLong(4_500L, 9_000L)
+            nextDecisionAtMs = now + Random.nextLong(walkFrequency.minPauseMs, walkFrequency.maxPauseMs)
             return currentX.toInt() to currentY.toInt()
         }
 

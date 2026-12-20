@@ -15,6 +15,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.koto.companion.R
+import com.koto.companion.overlay.ProactiveAssistant
+import com.koto.companion.overlay.ProactiveEventKind
 import java.util.concurrent.TimeUnit
 
 class ReminderWorker(
@@ -26,6 +28,12 @@ class ReminderWorker(
         val title = inputData.getString(KEY_TITLE) ?: "Напоминание Koto"
         val body = inputData.getString(KEY_BODY) ?: "Время выполнить запланированное дело."
         showNotification(applicationContext, title, body)
+        val kind = if (title.contains("Таймер", ignoreCase = true)) {
+            ProactiveEventKind.TIMER_DONE
+        } else {
+            ProactiveEventKind.REMINDER
+        }
+        ProactiveAssistant.emit(kind, title, body)
         return Result.success()
     }
 

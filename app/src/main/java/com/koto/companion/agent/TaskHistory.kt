@@ -57,6 +57,11 @@ class TaskHistory(
             "delete_file" -> {
                 safManager.deleteItem(target).map { "Созданный файл удалён" }
             }
+            "delete_widget" -> {
+                val id = target.toLongOrNull() ?: return Result.failure(IllegalArgumentException("Неверный ID виджета"))
+                db.widgetDao().deleteById(id)
+                Result.success("Виджет удалён (отмена выполнена)")
+            }
             else -> Result.failure(IllegalStateException("Неизвестный тип отмены: $kind"))
         }
         if (result.isSuccess) {

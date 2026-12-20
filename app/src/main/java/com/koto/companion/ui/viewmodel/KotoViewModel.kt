@@ -32,9 +32,13 @@ import com.koto.companion.domain.tools.CalendarEventItem
 import com.koto.companion.domain.tools.LaunchableApp
 import com.koto.companion.domain.tools.SafFileItem
 import com.koto.companion.domain.tools.SafFileManager
+import com.koto.companion.overlay.GameModeMonitor
 import com.koto.companion.overlay.MascotOverlayService
 import com.koto.companion.service.ReminderWorker
 import com.koto.companion.voice.KotoVoiceEngine
+import com.koto.companion.widgets.KotoWidgetManager
+import com.koto.companion.widgets.WidgetSpec
+import com.koto.companion.widgets.WidgetSpecParser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,6 +89,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     val agentRuns: StateFlow<List<AgentRunEntity>> = agentEngine.taskHistory.observeRuns()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val agentSnapshot: StateFlow<AgentExecutionSnapshot> = agentEngine.snapshot
+    val widgets: StateFlow<List<WidgetSpec>> = KotoWidgetManager.observeAll(kotoApp.database)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val gameModeMonitor = GameModeMonitor(app)
 
     private val _currentConversationId = MutableStateFlow<Long?>(null)
 
@@ -379,7 +386,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         val keywords = listOf(
             "заметка", "создай заметку", "запиши заметку",
             "задача", "добавь задачу", "список дел",
-            "таймер", "напомни через",
+            "таймер", "напомни через", "напоминание",
+            "виджет", "чек-лист", "чеклист", "запланируй",
             "найди файл", "поиск файл", "создай папку", "отсортируй файлы",
             "календар", "открой ", "запусти ", "найди в интернете", "поищи "
         )
@@ -597,6 +605,114 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             settingsStore.saveOverlaySettings(settings)
             if (settings.enabled) MascotOverlayService.start(getApplication())
             else MascotOverlayService.stop(getApplication())
+        }
+    }
+
+    fun toggleExcludedApp(packageName: String) {
+        val current = overlaySettings.value
+        val nextSet = if (current.excludedPackages.contains(packageName)) {
+            current.excludedPackages - packageName
+        } else {
+            current.excludedPackages + packageName
+        }
+        updateOverlaySettings(current.copy(excludedPackages = nextSet))
+    }
+
+    fun hasUsageStatsPermission(): Boolean = gameModeMonitor.hasUsageAccess()
+
+    fun openUsageStatsSettings() {
+        gameModeMonitor.openUsageAccessSettings()
+    }
+
+    fun saveWidget(spec: WidgetSpec) {
+        viewModelScope.launch {
+            KotoWidgetManager.saveWidget(getApplication(), kotoApp.database, spec)
+            _statusBanner.value = "Виджет «${spec.title}» сохранён"
+        }
+    }
+
+    fun deleteWidget(widgetId: Long) {
+        viewModelScope.launch {
+            KotoWidgetManager.deleteWidget(getApplication(), kotoApp.database, widgetId)
+            _statusBanner.value = "Виджет удалён"
+        }
+    }
+
+    fun toggleWidgetItem(widgetId: Long, itemId: String) {
+        viewModelScope.launch {
+            KotoWidgetManager.toggleItemDone(getApplication(), kotoApp.database, widgetId, itemId)
+        }
+    }
+
+    fun toggleWidgetTimer(widgetId: Long) {
+        viewModelScope.launch {
+            KotoWidgetManager.toggleTimer(getApplication(), kotoApp.database, widgetId)
+        }
+    }
+
+    fun resetWidgetTimer(widgetId: Long) {
+        viewModelScope.launch {
+            KotoWidgetManager.resetTimer(getApplication(), kotoApp.database, widgetId)
+        }
+    }
+
+    fun bumpWidgetProgress(widgetId: Long, delta: Int) {
+        viewModelScope.launch {
+            KotoWidgetManager.bumpProgress(getApplication(), kotoApp.database, widgetId, delta)
+        }
+    }
+
+    fun refreshWidgetWeather(widgetId: Long) {
+        viewModelScope.launch {
+            KotoWidgetManager.refreshWeather(getApplication(), kotoApp.database, widgetId).fold(
+                onSuccess = { _statusBanner.value = "Погода обновлена: ${it.weatherCity}" },
+                onFailure = { _chatError.value = it.message ?: "Не удалось обновить погоду" }
+            )
+        }
+    }
+
+    fun pinKotoWidgetToHomeScreen() {
+        val ok = KotoWidgetManager.requestPinToHomeScreen(getApplication())
+        _statusBanner.value = if (ok) {
+            "Подтвердите размещение виджета Koto Glass на рабочем столе"
+        } else {
+            "Добавьте виджет Koto Glass вручную через меню рабочего стола"
+        }
+    }
+
+    fun generateWidgetWithAi(prompt: String, onResult: (WidgetSpec) -> Unit) {
+        viewModelScope.launch {
+            val provider = activeProvider.value
+            val apiKey = vault.getApiKey(provider)
+            if (apiKey.isBlank()) {
+                val local = WidgetSpecParser.generateFromPrompt(prompt)
+                onResult(local)
+                _statusBanner.value = "Шаблон «${local.template.label}» собран локально"
+                return@launch
+            }
+            val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
+            val model = settingsStore.observeProviderModel(provider).first()
+            val sys = """
+                Ты — дизайнер виджетов Koto Glass. Сгенерируй ТОЛЬКО JSON-объект без markdown:
+                {"template":"REMINDER|CHECKLIST|SCHEDULE|TIMER|COUNTDOWN|NOTE|PROGRESS|CALENDAR|HABITS|WEATHER","title":"...","subtitle":"...","items":[{"id":"1","label":"...","timeLabel":"09:00","streak":0}],"noteBody":"...","minutes":25,"daysLeft":14,"weatherCity":"...","style":{"opacity":0.78,"tint":"FROST_SILVER|GRAPHITE|MILKY_WHITE|SLATE_MIST|OLIVE_MIST","cornerRadiusDp":28,"showMascot":true,"layoutMode":"EXPANDED|COMPACT","contrastMode":"AUTO|LIGHT_WALLPAPER|DARK_WALLPAPER","progressStyle":"DOTS|BARS|RING"}}
+                Никакого исполняемого кода, никаких фиолетовых оттенков.
+            """.trimIndent()
+            val sb = StringBuilder()
+            repo.aiClient.streamChat(
+                provider = provider,
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                model = model,
+                systemInstruction = sys,
+                messages = listOf(com.koto.companion.domain.model.PromptMessage(role = "user", text = prompt)),
+                params = GenerationParams(temperature = 0.2f, maxTokens = 700, topP = 0.9f)
+            ).collect { ev ->
+                if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+            }
+            val parsed = WidgetSpecParser.parseFromAiJson(sb.toString())
+                ?: WidgetSpecParser.generateFromPrompt(prompt)
+            onResult(parsed)
+            _statusBanner.value = "Виджет «${parsed.title}» готов к настройке"
         }
     }
 

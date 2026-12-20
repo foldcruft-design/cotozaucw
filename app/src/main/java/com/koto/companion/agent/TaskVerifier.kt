@@ -27,10 +27,15 @@ class TaskVerifier(
                 val exists = id != null && db.noteDao().getById(id) != null
                 VerificationOutcome(exists, if (exists) "Заметка подтверждена в локальной БД" else "Не найдена запись в БД")
             }
-            "create_task" -> {
+            "create_task", "create_reminder", "schedule_task" -> {
                 val id = createdId?.toLongOrNull()
                 val exists = id != null && db.taskDao().getById(id) != null
                 VerificationOutcome(exists, if (exists) "Задача сохранена и проверена" else "Не найдена задача в БД")
+            }
+            "create_widget", "update_widget", "create_timer", "create_checklist" -> {
+                val id = createdId?.toLongOrNull()
+                val exists = id != null && db.widgetDao().getById(id) != null
+                VerificationOutcome(exists, if (exists) "Виджет Koto Glass синхронизирован в БД" else "Виджет не найден в БД")
             }
             "create_folder", "create_text_file" -> {
                 val tree = safTreeUri

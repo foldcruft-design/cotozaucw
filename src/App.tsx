@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FolderGit2,
   Home,
+  LayoutGrid,
   MessageCircle,
   Mic,
   MicOff,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import { KotoMascotStage } from './components/KotoMascotStage';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
+import { WidgetStudio } from './components/WidgetStudio';
 import {
   DesktopPetOverlay,
   type AgentStepPreview,
@@ -164,6 +166,7 @@ export default function App() {
   });
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [workspaceView, setWorkspaceView] = useState<'widgets' | 'tasks'>('widgets');
   const [selectedProviderId, setSelectedProviderId] = useState<string>('gemini');
   const [providerDetailOpen, setProviderDetailOpen] = useState<boolean>(false);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
@@ -799,6 +802,16 @@ export default function App() {
                 {mascotState === 'sleep' ? 'Разбудить' : 'Уложить спать'}
               </button>
               <button
+                onClick={() => {
+                  setWorkspaceView('widgets');
+                  setActiveTab('workspace');
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-medium bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Виджеты Koto Glass
+              </button>
+              <button
                 onClick={() => setDark((d) => !d)}
                 aria-label="Переключить тему"
                 className="px-4 py-2 rounded-xl text-xs font-medium bg-black/[0.045] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.11] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
@@ -1190,11 +1203,42 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: WORKSPACE (Tasks, Notes, Timer, Memory, Agent History & Undo) */}
+        {/* TAB 4: WORKSPACE (Koto Glass Widgets + Tasks, Notes, Timer, Memory, Agent History & Undo) */}
         {activeTab === 'workspace' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <section className="lg:col-span-6 glass-panel rounded-3xl p-6 space-y-4">
-              <h2 className="text-lg font-semibold">Задачи</h2>
+          <div className="space-y-6">
+            <div className="inline-flex p-1 rounded-2xl bg-black/[0.05] dark:bg-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setWorkspaceView('widgets')}
+                className={`px-4 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
+                  workspaceView === 'widgets'
+                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                Виджеты Koto Glass
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspaceView('tasks')}
+                className={`px-4 py-2 rounded-xl text-xs font-medium whitespace-nowrap transition-colors ${
+                  workspaceView === 'tasks'
+                    ? 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-sm'
+                    : 'text-neutral-600 dark:text-neutral-400'
+                }`}
+              >
+                Задачи, заметки и память
+              </button>
+            </div>
+
+            {workspaceView === 'widgets' && (
+              <WidgetStudio onNotify={(msg) => setTimerNotice(msg)} />
+            )}
+
+            {workspaceView === 'tasks' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <section className="lg:col-span-6 glass-panel rounded-3xl p-6 space-y-4">
+                  <h2 className="text-lg font-semibold">Задачи</h2>
               <div className="flex gap-2">
                 <input
                   value={taskTitle}
@@ -1409,6 +1453,8 @@ export default function App() {
                 ))}
               </div>
             </section>
+              </div>
+            )}
           </div>
         )}
 

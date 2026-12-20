@@ -94,6 +94,17 @@ data class AgentRunEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "widgets")
+data class WidgetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val template: String,
+    val specJson: String,
+    val isPinned: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
@@ -232,6 +243,27 @@ interface AgentRunDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface WidgetDao {
+    @Query("SELECT * FROM widgets ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<WidgetEntity>>
+
+    @Query("SELECT * FROM widgets ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<WidgetEntity>
+
+    @Query("SELECT * FROM widgets WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): WidgetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: WidgetEntity): Long
+
+    @Query("DELETE FROM widgets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("UPDATE widgets SET isPinned = :pinned, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long = System.currentTimeMillis())
+}
+
 @Database(
     entities = [
         ConversationEntity::class,
@@ -240,9 +272,10 @@ interface AgentRunDao {
         TaskEntity::class,
         MemoryEntryEntity::class,
         HiddenFileEntity::class,
-        AgentRunEntity::class
+        AgentRunEntity::class,
+        WidgetEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -253,6 +286,7 @@ abstract class KotoDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun hiddenFileDao(): HiddenFileDao
     abstract fun agentRunDao(): AgentRunDao
+    abstract fun widgetDao(): WidgetDao
 
     companion object {
         @Volatile
@@ -265,6 +299,24 @@ abstract class KotoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS widgets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        template TEXT NOT NULL,
+                        specJson TEXT NOT NULL,
+                        isPinned INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KotoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -272,7 +324,7 @@ abstract class KotoDatabase : RoomDatabase() {
                     KotoDatabase::class.java,
                     "koto_companion.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

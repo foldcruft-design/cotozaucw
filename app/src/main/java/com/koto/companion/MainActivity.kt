@@ -47,9 +47,11 @@ import com.koto.companion.ui.screens.HomeCompanionScreen
 import com.koto.companion.ui.screens.ProviderDetailScreen
 import com.koto.companion.ui.screens.ProvidersCatalogScreen
 import com.koto.companion.ui.screens.SettingsMemoryScreen
+import com.koto.companion.ui.screens.WidgetStudioScreen
 import com.koto.companion.ui.screens.WorkspaceScreen
 import com.koto.companion.ui.theme.KotoTheme
 import com.koto.companion.ui.viewmodel.KotoViewModel
+import com.koto.companion.widgets.EXTRA_OPEN_WIDGETS
 
 class MainActivity : ComponentActivity() {
 
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val openWidgetsOnLaunch = intent?.getBooleanExtra(EXTRA_OPEN_WIDGETS, false) == true
         val initialTab = if (intent?.getBooleanExtra(MascotOverlayService.EXTRA_OPEN_CHAT, false) == true) 1 else 0
 
         setContent {
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
                 var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
+                var showWidgetStudio by remember { mutableStateOf(openWidgetsOnLaunch) }
                 var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
                 val micLauncher = rememberLauncherForActivityResult(
@@ -147,20 +151,22 @@ class MainActivity : ComponentActivity() {
                                 .statusBarsPadding()
                                 .padding(bottom = innerPadding.calculateBottomPadding())
                         ) {
-                            when (selectedTab) {
-                                0 -> HomeCompanionScreen(
+                            when {
+                                showWidgetStudio -> WidgetStudioScreen(vm = vm)
+                                selectedTab == 0 -> HomeCompanionScreen(
                                     vm = vm,
                                     onOpenChat = { selectedTab = 1 },
-                                    onOpenTools = { selectedTab = 2 }
+                                    onOpenTools = { selectedTab = 2 },
+                                    onOpenWidgets = { showWidgetStudio = true }
                                 )
-                                1 -> ChatScreen(
+                                selectedTab == 1 -> ChatScreen(
                                     vm = vm,
                                     onPickAttachment = {
                                         attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json"))
                                     },
                                     onRequestMic = requestMic
                                 )
-                                2 -> WorkspaceScreen(
+                                selectedTab == 2 -> WorkspaceScreen(
                                     vm = vm,
                                     onPickSafFolder = { safTreeLauncher.launch(null) },
                                     onRequestCalendar = {
@@ -172,7 +178,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 )
-                                3 -> {
+                                selectedTab == 3 -> {
                                     val detail = editingProvider
                                     if (detail != null) {
                                         ProviderDetailScreen(
@@ -187,13 +193,14 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
-                                4 -> SettingsMemoryScreen(vm = vm)
+                                else -> SettingsMemoryScreen(vm = vm)
                             }
 
                             KotoFloatingDock(
                                 destinations = destinations,
                                 selectedIndex = selectedTab,
                                 onSelect = {
+                                    showWidgetStudio = false
                                     if (it != 3) editingProvider = null
                                     selectedTab = it
                                 },
