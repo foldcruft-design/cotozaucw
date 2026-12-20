@@ -195,27 +195,27 @@ object KotoGlassTokens {
 
         val alphaByte = (norm.opacity * 255f).toInt().coerceIn(64, 246).toLong()
 
-        val baseRgb = when (norm.tint) {
-            WidgetTint.FROST_SILVER -> if (effectiveDark) 0x22262E else 0xEAEEF3
-            WidgetTint.GRAPHITE -> if (effectiveDark) 0x171A20 else 0x2D323B
-            WidgetTint.MILKY_WHITE -> if (effectiveDark) 0xDDE2E8 else 0xF5F6F8
-            WidgetTint.SLATE_MIST -> if (effectiveDark) 0x1E2836 else 0xDFE8F1
-            WidgetTint.OLIVE_MIST -> if (effectiveDark) 0x20261E else 0xE7ECE4
+        val baseRgb: Long = when (norm.tint) {
+            WidgetTint.FROST_SILVER -> if (effectiveDark) 0x22262EL else 0xEAEEF3L
+            WidgetTint.GRAPHITE -> if (effectiveDark) 0x171A20L else 0x2D323BL
+            WidgetTint.MILKY_WHITE -> if (effectiveDark) 0xDDE2E8L else 0xF5F6F8L
+            WidgetTint.SLATE_MIST -> if (effectiveDark) 0x1E2836L else 0xDFE8F1L
+            WidgetTint.OLIVE_MIST -> if (effectiveDark) 0x20261EL else 0xE7ECE4L
         }
 
         val useLightText = effectiveDark || norm.tint == WidgetTint.GRAPHITE
-        val surface = (alphaByte shl 24) or baseRgb
-        val topHighlight = if (useLightText) 0x26FFFFFF else 0x99FFFFFF
-        val rimBorder = if (useLightText) 0x3DFFFFFF else 0x80FFFFFF
-        val chip = if (useLightText) 0x24FFFFFF else 0x140E1318
-        val primaryText = if (useLightText) 0xFFF3F5F8 else 0xFF15191F
-        val secondaryText = if (useLightText) 0xFFB8C0CC else 0xFF4F5967
-        val accent = when (norm.tint) {
-            WidgetTint.SLATE_MIST -> if (useLightText) 0xFF9BB4CC else 0xFF3E5A75
-            else -> if (useLightText) 0xFF9BAA82 else 0xFF5D6C45
+        val surface: Long = (alphaByte shl 24) or baseRgb
+        val topHighlight: Long = if (useLightText) 0x26FFFFFFL else 0x99FFFFFFL
+        val rimBorder: Long = if (useLightText) 0x3DFFFFFFL else 0x80FFFFFFL
+        val chip: Long = if (useLightText) 0x24FFFFFFL else 0x140E1318L
+        val primaryText: Long = if (useLightText) 0xFFF3F5F8L else 0xFF15191FL
+        val secondaryText: Long = if (useLightText) 0xFFB8C0CCL else 0xFF4F5967L
+        val accent: Long = when (norm.tint) {
+            WidgetTint.SLATE_MIST -> if (useLightText) 0xFF9BB4CCL else 0xFF3E5A75L
+            else -> if (useLightText) 0xFF9BAA82L else 0xFF5D6C45L
         }
-        val accentText = if (useLightText) 0xFF131710 else 0xFFFFFFFF
-        val track = if (useLightText) 0x2EFFFFFF else 0x22171B22
+        val accentText: Long = if (useLightText) 0xFF131710L else 0xFFFFFFFFL
+        val track: Long = if (useLightText) 0x2EFFFFFFL else 0x22171B22L
 
         return KotoGlassPalette(
             isLightSurface = !useLightText,

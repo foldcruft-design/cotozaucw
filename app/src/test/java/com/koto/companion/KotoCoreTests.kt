@@ -376,9 +376,9 @@ class KotoCoreTests {
 
         // Verify accent red/blue channels stay muted olive/slate (never purple R>G && B>G)
         listOf(light.accentArgb, dark.accentArgb).forEach { argb ->
-            val r = (argb shr 16) and 0xFF
-            val g = (argb shr 8) and 0xFF
-            val b = argb and 0xFF
+            val r = (argb shr 16) and 0xFFL
+            val g = (argb shr 8) and 0xFFL
+            val b = argb and 0xFFL
             assertFalse("Unexpected purple hue in accent", r > g + 15 && b > g + 15)
         }
     }

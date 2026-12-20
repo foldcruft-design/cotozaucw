@@ -87,7 +87,7 @@ class ReminderWorker(
                 .setAutoCancel(true)
                 .build()
             NotificationManagerCompat.from(context)
-                .notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notification)
+                .notify((System.currentTimeMillis() and 0x7FFFFFFFL).toInt(), notification)
         }
     }
 }

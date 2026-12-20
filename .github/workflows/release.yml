@@ -72,8 +72,25 @@ jobs:
 
       - name: Run unit tests
         run: |
-          set -o pipefail
-          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/gradle-test.log
+          if ! ./gradlew testDebugUnitTest --stacktrace --console=plain > /tmp/gradle-test.log 2>&1; then
+            RC=$?
+            cat /tmp/gradle-test.log
+            {
+              echo "=== Gradle Error Summary ==="
+              SUMMARY="$(grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED|file:///' /tmp/gradle-test.log | head -n 60 || true)"
+              if [ -n "$SUMMARY" ]; then
+                echo "$SUMMARY"
+              else
+                tail -n 30 /tmp/gradle-test.log
+              fi
+              if [ -d app/build/test-results/testDebugUnitTest ]; then
+                echo "=== Failed Test Cases ==="
+                grep -rnE '<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
+              fi
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit $RC
+          fi
+          tail -n 20 /tmp/gradle-test.log
 
       - name: Print failed unit test details
         if: failure()
