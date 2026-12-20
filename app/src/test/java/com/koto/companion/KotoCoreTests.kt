@@ -600,7 +600,7 @@ class KotoCoreTests {
 
         val rag = com.koto.companion.workspace.ProjectAnalyzer.retrieveRelevantContext(
             query = "AuthManager signIn",
-            files = listOf(analyzed to kt),
+            filesWithContent = listOf(analyzed to kt),
             charBudget = 1000
         )
         assertEquals(1, rag.size)

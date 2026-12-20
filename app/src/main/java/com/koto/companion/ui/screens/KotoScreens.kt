@@ -50,7 +50,7 @@ import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
@@ -996,7 +996,7 @@ fun WorkspaceScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = onRequestCalendar
                             )
-                            val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale("ru"))
+                            val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("ru"))
                             events.take(5).forEach { ev ->
                                 Text("${ev.title} · ${fmt.format(Date(ev.startMillis))}", style = MaterialTheme.typography.bodyMedium, color = g.textSecondary)
                             }
@@ -1125,7 +1125,7 @@ fun WorkspaceScreen(
                             }
                         }
                     } else {
-                        val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale("ru"))
+                        val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("ru"))
                         items(agentRuns, key = { it.id }) { run: AgentRunEntity ->
                             KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1135,7 +1135,7 @@ fun WorkspaceScreen(
                                     }
                                     if (run.undoKind != null && run.status != "UNDONE") {
                                         IconButton(onClick = { vm.undoAgentRun(run) }) {
-                                            Icon(Icons.Outlined.Undo, contentDescription = "Отменить", tint = g.oliveAccent)
+                                            Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Отменить", tint = g.oliveAccent)
                                         }
                                     }
                                 }

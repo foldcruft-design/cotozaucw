@@ -73,7 +73,7 @@ class FloatingChatWindow(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
             x = ((dm.widthPixels - winW) / 2).coerceAtLeast(12)
             val above = anchorY - winH - (10 * density).toInt()
             val below = anchorY + mascotSize + (10 * density).toInt()

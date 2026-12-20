@@ -2,8 +2,8 @@
   "projectName": "Koto — AI Companion",
   "packageName": "com.koto.companion",
   "zipUrl": "/downloads/koto-android-companion.zip",
-  "zipSizeBytes": 5860209,
-  "uncompressedBytes": 6626840,
+  "zipSizeBytes": 5860228,
+  "uncompressedBytes": 6626904,
   "fileCount": 103,
   "files": [
     {
@@ -160,7 +160,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/overlay/FloatingChatWindow.kt",
-      "sizeBytes": 18413
+      "sizeBytes": 18410
     },
     {
       "path": "app/src/main/java/com/koto/companion/overlay/GameModeMonitor.kt",
@@ -196,7 +196,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/KotoScreens.kt",
-      "sizeBytes": 69377
+      "sizeBytes": 69433
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/KotoWorkspaceScreen.kt",
@@ -384,7 +384,7 @@
     },
     {
       "path": "app/src/test/java/com/koto/companion/KotoCoreTests.kt",
-      "sizeBytes": 29781
+      "sizeBytes": 29792
     },
     {
       "path": "build.gradle.kts",
