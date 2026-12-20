@@ -25,24 +25,24 @@ export interface MascotStateMeta {
 }
 
 export const MASCOT_STATES: MascotStateMeta[] = [
-  { id: 'idle', label: 'Дыхание', pose: 'front' },
-  { id: 'blink', label: 'Моргание', pose: 'front' },
-  { id: 'ear_wiggle', label: 'Уши', pose: 'front' },
-  { id: 'head_tilt', label: 'Наклон головы', pose: 'front' },
-  { id: 'sleep', label: 'Сон', pose: 'front' },
-  { id: 'wake', label: 'Пробуждение', pose: 'front' },
-  { id: 'yawn', label: 'Зевание', pose: 'front' },
-  { id: 'joy', label: 'Радость', pose: 'front' },
-  { id: 'surprise', label: 'Удивление', pose: 'front' },
+  { id: 'idle', label: 'Отдыхает', pose: 'front' },
+  { id: 'blink', label: 'Моргает', pose: 'front' },
+  { id: 'ear_wiggle', label: 'Работает над задачей', pose: 'three_quarter' },
+  { id: 'head_tilt', label: 'Слушает', pose: 'front' },
+  { id: 'sleep', label: 'Спит', pose: 'side_right' },
+  { id: 'wake', label: 'Просыпается', pose: 'front' },
+  { id: 'yawn', label: 'Зевает', pose: 'front' },
+  { id: 'joy', label: 'Радуется', pose: 'front' },
+  { id: 'surprise', label: 'Удивлён', pose: 'front' },
   { id: 'curious', label: 'Любопытство', pose: 'three_quarter' },
   { id: 'confused', label: 'Замешательство', pose: 'three_quarter_left' },
-  { id: 'sad', label: 'Грусть', pose: 'side_right' },
-  { id: 'thinking', label: 'Размышление', pose: 'three_quarter' },
-  { id: 'stretch', label: 'Потягивание', pose: 'front' },
-  { id: 'walk', label: 'Ходьба', pose: 'side_right' },
-  { id: 'tap', label: 'Реакция', pose: 'front' },
-  { id: 'gaze', label: 'Слежение', pose: 'front' },
-  { id: 'purr', label: 'Мурлыканье', pose: 'front' },
+  { id: 'sad', label: 'Расстроен', pose: 'side_left' },
+  { id: 'thinking', label: 'Думает', pose: 'three_quarter' },
+  { id: 'stretch', label: 'Потягивается', pose: 'front' },
+  { id: 'walk', label: 'Гуляет по экрану', pose: 'side_right' },
+  { id: 'tap', label: 'Откликается', pose: 'front' },
+  { id: 'gaze', label: 'Смотрит за вами', pose: 'front' },
+  { id: 'purr', label: 'Мурлычет', pose: 'front' },
 ];
 
 export const KOTO_SPRITES = {
@@ -67,6 +67,7 @@ export const TURNAROUND_GALLERY = [
 
 export interface AiProviderSpec {
   id: string;
+  shortCode: string;
   name: string;
   baseUrl: string;
   customBaseUrl: boolean;
@@ -78,6 +79,7 @@ export interface AiProviderSpec {
 export const AI_PROVIDERS: AiProviderSpec[] = [
   {
     id: 'openai',
+    shortCode: 'OA',
     name: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     customBaseUrl: true,
@@ -87,6 +89,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'gemini',
+    shortCode: 'GM',
     name: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     customBaseUrl: false,
@@ -96,6 +99,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'anthropic',
+    shortCode: 'CL',
     name: 'Anthropic Claude',
     baseUrl: 'https://api.anthropic.com/v1',
     customBaseUrl: false,
@@ -105,6 +109,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'deepseek',
+    shortCode: 'DS',
     name: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
     customBaseUrl: true,
@@ -114,6 +119,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'mistral',
+    shortCode: 'MS',
     name: 'Mistral AI',
     baseUrl: 'https://api.mistral.ai/v1',
     customBaseUrl: true,
@@ -123,6 +129,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'groq',
+    shortCode: 'GQ',
     name: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
     customBaseUrl: true,
@@ -132,6 +139,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'openrouter',
+    shortCode: 'OR',
     name: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
     customBaseUrl: true,
@@ -141,6 +149,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'xai',
+    shortCode: 'XA',
     name: 'xAI',
     baseUrl: 'https://api.x.ai/v1',
     customBaseUrl: true,
@@ -150,6 +159,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'qwen',
+    shortCode: 'QW',
     name: 'Qwen (DashScope)',
     baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
     customBaseUrl: true,
@@ -159,6 +169,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: 'custom',
+    shortCode: 'API',
     name: 'Пользовательский API',
     baseUrl: 'http://10.0.2.2:11434/v1',
     customBaseUrl: true,

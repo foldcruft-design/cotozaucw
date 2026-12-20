@@ -33,9 +33,10 @@ class SettingsStore(private val context: Context) {
     val overlaySettingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
         OverlaySettings(
             enabled = prefs[KEY_OVERLAY_ENABLED] ?: false,
-            scale = prefs[KEY_OVERLAY_SCALE] ?: 0.85f,
-            opacity = prefs[KEY_OVERLAY_OPACITY] ?: 0.96f,
-            snapToEdge = prefs[KEY_OVERLAY_SNAP] ?: true,
+            scale = prefs[KEY_OVERLAY_SCALE] ?: 0.92f,
+            opacity = prefs[KEY_OVERLAY_OPACITY] ?: 1.0f,
+            snapToEdge = prefs[KEY_OVERLAY_SNAP] ?: false,
+            autonomousWalk = prefs[KEY_OVERLAY_WALK] ?: true,
             sleepWhenIdle = prefs[KEY_OVERLAY_SLEEP] ?: true,
             disableOnFullscreen = prefs[KEY_OVERLAY_DISABLE_FS] ?: true,
             batterySaver = prefs[KEY_OVERLAY_BATTERY_SAVER] ?: false
@@ -45,7 +46,7 @@ class SettingsStore(private val context: Context) {
     val voiceSettingsFlow: Flow<VoiceSettings> = context.dataStore.data.map { prefs ->
         VoiceSettings(
             speechRate = prefs[KEY_VOICE_RATE] ?: 1.0f,
-            speechPitch = prefs[KEY_VOICE_PITCH] ?: 1.05f,
+            speechPitch = prefs[KEY_VOICE_PITCH] ?: 1.0f,
             voiceName = prefs[KEY_VOICE_NAME] ?: "",
             ttsEnabled = prefs[KEY_TTS_ENABLED] ?: true,
             micEnabled = prefs[KEY_MIC_ENABLED] ?: true
@@ -107,6 +108,7 @@ class SettingsStore(private val context: Context) {
             prefs[KEY_OVERLAY_SCALE] = settings.scale
             prefs[KEY_OVERLAY_OPACITY] = settings.opacity
             prefs[KEY_OVERLAY_SNAP] = settings.snapToEdge
+            prefs[KEY_OVERLAY_WALK] = settings.autonomousWalk
             prefs[KEY_OVERLAY_SLEEP] = settings.sleepWhenIdle
             prefs[KEY_OVERLAY_DISABLE_FS] = settings.disableOnFullscreen
             prefs[KEY_OVERLAY_BATTERY_SAVER] = settings.batterySaver
@@ -145,6 +147,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_OVERLAY_SCALE = floatPreferencesKey("overlay_scale")
         private val KEY_OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
         private val KEY_OVERLAY_SNAP = booleanPreferencesKey("overlay_snap")
+        private val KEY_OVERLAY_WALK = booleanPreferencesKey("overlay_walk")
         private val KEY_OVERLAY_SLEEP = booleanPreferencesKey("overlay_sleep")
         private val KEY_OVERLAY_DISABLE_FS = booleanPreferencesKey("overlay_disable_fs")
         private val KEY_OVERLAY_BATTERY_SAVER = booleanPreferencesKey("overlay_battery_saver")

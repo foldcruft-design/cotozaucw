@@ -27,7 +27,7 @@ data class ConversationEntity(
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val conversationId: Long,
-    val role: String, // "user" | "assistant" | "system"
+    val role: String,
     val content: String,
     val providerName: String = "",
     val modelName: String = "",
@@ -60,7 +60,7 @@ data class TaskEntity(
 @Entity(tableName = "memory_entries")
 data class MemoryEntryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val category: String, // MemoryCategory.name
+    val category: String,
     val key: String,
     val value: String,
     val enabledForAi: Boolean = true,
@@ -73,6 +73,20 @@ data class HiddenFileEntity(
     val displayName: String,
     val hidden: Boolean = true,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "agent_runs")
+data class AgentRunEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val goal: String,
+    val summary: String,
+    val status: String, // "VERIFIED" | "FAILED" | "CANCELLED" | "UNDONE"
+    val stepsCount: Int,
+    val stepsJson: String,
+    val undoKind: String? = null,
+    val undoTargetId: String? = null,
+    val undoPreviousValue: String? = null,
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 @Dao
@@ -116,11 +130,17 @@ interface NoteDao {
     @Query("SELECT * FROM notes ORDER BY updatedAt DESC")
     suspend fun getAll(): List<NoteEntity>
 
+    @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): NoteEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(note: NoteEntity): Long
 
     @Delete
     suspend fun delete(note: NoteEntity)
+
+    @Query("DELETE FROM notes WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM notes")
     suspend fun clearAll()
@@ -134,6 +154,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY isDone ASC, createdAt DESC")
     suspend fun getAll(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): TaskEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(task: TaskEntity): Long
 
@@ -142,6 +165,9 @@ interface TaskDao {
 
     @Delete
     suspend fun delete(task: TaskEntity)
+
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM tasks")
     suspend fun clearAll()
@@ -180,6 +206,21 @@ interface HiddenFileDao {
     suspend fun remove(uri: String)
 }
 
+@Dao
+interface AgentRunDao {
+    @Query("SELECT * FROM agent_runs ORDER BY timestamp DESC LIMIT 100")
+    fun observeRecent(): Flow<List<AgentRunEntity>>
+
+    @Insert
+    suspend fun insert(entity: AgentRunEntity): Long
+
+    @Query("UPDATE agent_runs SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
+
+    @Query("DELETE FROM agent_runs")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ConversationEntity::class,
@@ -187,9 +228,10 @@ interface HiddenFileDao {
         NoteEntity::class,
         TaskEntity::class,
         MemoryEntryEntity::class,
-        HiddenFileEntity::class
+        HiddenFileEntity::class,
+        AgentRunEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -199,6 +241,7 @@ abstract class KotoDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun memoryDao(): MemoryDao
     abstract fun hiddenFileDao(): HiddenFileDao
+    abstract fun agentRunDao(): AgentRunDao
 
     companion object {
         @Volatile

@@ -5,12 +5,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.koto.companion.KotoApplication
+import com.koto.companion.data.local.AgentRunEntity
 import com.koto.companion.data.local.ConversationEntity
 import com.koto.companion.data.local.HiddenFileEntity
 import com.koto.companion.data.local.MemoryEntryEntity
 import com.koto.companion.data.local.MessageEntity
 import com.koto.companion.data.local.NoteEntity
 import com.koto.companion.data.local.TaskEntity
+import com.koto.companion.domain.model.AgentExecutionSnapshot
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AiStreamEvent
 import com.koto.companion.domain.model.AppThemeMode
@@ -22,13 +24,14 @@ import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.domain.model.PendingConfirmation
 import com.koto.companion.domain.model.PendingToolKind
 import com.koto.companion.domain.model.PrivacySettings
+import com.koto.companion.domain.model.ProviderSummary
 import com.koto.companion.domain.model.VoiceSettings
 import com.koto.companion.domain.tools.CalendarAndAppsHelper
 import com.koto.companion.domain.tools.CalendarEventItem
 import com.koto.companion.domain.tools.LaunchableApp
 import com.koto.companion.domain.tools.SafFileItem
 import com.koto.companion.domain.tools.SafFileManager
-import com.koto.companion.service.FloatingMascotService
+import com.koto.companion.overlay.MascotOverlayService
 import com.koto.companion.service.ReminderWorker
 import com.koto.companion.voice.KotoVoiceEngine
 import kotlinx.coroutines.Job
@@ -49,6 +52,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = kotoApp.repository
     val settingsStore = kotoApp.settingsStore
     val vault = kotoApp.keystoreVault
+    val agentEngine = kotoApp.agentEngine
+    val permissionManager = kotoApp.permissionManager
     val safManager = SafFileManager(app)
     val calendarApps = CalendarAndAppsHelper(app)
     val voiceEngine = KotoVoiceEngine(app)
@@ -76,14 +81,19 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val hiddenFiles: StateFlow<List<HiddenFileEntity>> = repo.observeHiddenFiles()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val agentRuns: StateFlow<List<AgentRunEntity>> = agentEngine.taskHistory.observeRuns()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val agentSnapshot: StateFlow<AgentExecutionSnapshot> = agentEngine.snapshot
 
     private val _currentConversationId = MutableStateFlow<Long?>(null)
-    val currentConversationId: StateFlow<Long?> = _currentConversationId.asStateFlow()
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val currentMessages: StateFlow<List<MessageEntity>> = _currentConversationId
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.observeMessages(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _providerCatalog = MutableStateFlow<List<ProviderSummary>>(emptyList())
+    val providerCatalog: StateFlow<List<ProviderSummary>> = _providerCatalog.asStateFlow()
 
     private val _mascotState = MutableStateFlow(MascotState.IDLE_BREATHING)
     val mascotState: StateFlow<MascotState> = _mascotState.asStateFlow()
@@ -122,17 +132,46 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     private var reactResetJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            voiceSettings.collect { voiceEngine.applySettings(it) }
-        }
+        viewModelScope.launch { voiceSettings.collect { voiceEngine.applySettings(it) } }
         viewModelScope.launch {
             safTreeUri.collect { uri ->
                 if (!uri.isNullOrBlank()) _safFiles.value = safManager.listDirectory(uri)
             }
         }
         viewModelScope.launch {
+            agentSnapshot.collect { snap ->
+                if (snap.isRunning) {
+                    _mascotState.value = MascotState.EAR_WIGGLE
+                } else if (snap.error != null) {
+                    setMascotState(MascotState.SAD, 2000)
+                } else if (snap.summary.isNotBlank()) {
+                    setMascotState(MascotState.JOY, 2000)
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeProvider.collect { refreshProviderCatalog() }
+        }
+        viewModelScope.launch {
             _launchableApps.value = calendarApps.getLaunchableApps()
             refreshCalendar()
+            refreshProviderCatalog()
+        }
+    }
+
+    fun refreshProviderCatalog() {
+        viewModelScope.launch {
+            val active = activeProvider.value
+            val list = AiProviderType.entries.map { type ->
+                ProviderSummary(
+                    type = type,
+                    configured = vault.hasApiKey(type) || (type == AiProviderType.CUSTOM && settingsStore.observeProviderBaseUrl(type).first().isNotBlank()),
+                    model = settingsStore.observeProviderModel(type).first(),
+                    baseUrl = settingsStore.observeProviderBaseUrl(type).first(),
+                    isActive = type == active
+                )
+            }
+            _providerCatalog.value = list
         }
     }
 
@@ -142,19 +181,21 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         if (autoResetAfterMs != null) {
             reactResetJob = viewModelScope.launch {
                 delay(autoResetAfterMs)
-                if (!_isStreaming.value) _mascotState.value = MascotState.IDLE_BREATHING
+                if (!_isStreaming.value && !agentSnapshot.value.isRunning) {
+                    _mascotState.value = MascotState.IDLE_BREATHING
+                }
             }
         }
     }
 
     fun onMascotTap() {
         val next = if (_mascotState.value == MascotState.SLEEP) MascotState.WAKE else MascotState.JOY
-        setMascotState(next, 1600)
+        setMascotState(next, 1500)
     }
 
     fun onMascotPet() {
         if (_mascotState.value != MascotState.PURR) {
-            setMascotState(MascotState.PURR, 2200)
+            setMascotState(MascotState.PURR, 2100)
         }
     }
 
@@ -170,12 +211,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun startNewConversation() {
         viewModelScope.launch {
             _currentConversationId.value = repo.createConversation("Новый диалог")
+            agentEngine.clearSummary()
             setMascotState(MascotState.CURIOUS, 1400)
         }
-    }
-
-    fun selectConversation(id: Long) {
-        _currentConversationId.value = id
     }
 
     fun attachUri(uri: Uri) {
@@ -194,7 +232,12 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         _pendingAttachment.value = null
     }
 
-    fun sendMessage(rawText: String) {
+    /**
+     * Routes user commands through the AgentEngine first for actionable intents
+     * (notes, tasks, timers, SAF files, calendar, apps, web search); falls back cleanly
+     * to streaming AI conversation when no tool execution is required.
+     */
+    fun sendMessage(rawText: String, forceAgent: Boolean = false) {
         val text = rawText.trim()
         val att = _pendingAttachment.value
         if (text.isEmpty() && att == null) return
@@ -209,10 +252,31 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             repo.saveMessage(
                 conversationId = convId,
                 role = "user",
-                content = text.ifEmpty { "Проанализируй прикреплённый файл: ${att?.displayName}" },
+                content = text.ifEmpty { "Проанализируй вложение: ${att?.displayName}" },
                 attachmentName = att?.displayName
             )
             _pendingAttachment.value = null
+
+            val shouldPlan = forceAgent || looksLikeAgentCommand(text)
+            if (shouldPlan && att == null) {
+                setMascotState(MascotState.EAR_WIGGLE)
+                val job = agentEngine.runGoal(text)
+                job.join()
+                val snap = agentEngine.snapshot.value
+                if (snap.steps.isNotEmpty() && snap.summary.isNotBlank()) {
+                    repo.saveMessage(
+                        conversationId = convId,
+                        role = "assistant",
+                        content = snap.summary,
+                        providerName = "Агент Koto",
+                        modelName = "${snap.steps.size} шаг."
+                    )
+                    if (voiceSettings.value.ttsEnabled) voiceEngine.speak(snap.summary)
+                    return@launch
+                }
+            }
+
+            // Standard streaming AI reply
             _isStreaming.value = true
             setMascotState(MascotState.THINKING)
 
@@ -240,7 +304,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         is AiStreamEvent.Completed -> {
                             _isStreaming.value = false
-                            setMascotState(MascotState.JOY, 1800)
+                            setMascotState(MascotState.JOY, 1600)
                             val finalReply = accumulated.toString()
                             if (voiceSettings.value.ttsEnabled && finalReply.isNotBlank()) {
                                 voiceEngine.speak(finalReply)
@@ -249,7 +313,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                         is AiStreamEvent.Failed -> {
                             _isStreaming.value = false
                             _chatError.value = event.message
-                            setMascotState(MascotState.CONFUSED, 2500)
+                            setMascotState(MascotState.CONFUSED, 2200)
                             if (accumulated.isEmpty()) {
                                 repo.updateMessageContent(assistantMsgId, event.message)
                             }
@@ -260,10 +324,32 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun looksLikeAgentCommand(text: String): Boolean {
+        val l = text.lowercase()
+        val keywords = listOf(
+            "заметка", "создай заметку", "запиши заметку",
+            "задача", "добавь задачу", "список дел",
+            "таймер", "напомни через",
+            "найди файл", "поиск файл", "создай папку", "отсортируй файлы",
+            "календар", "открой ", "запусти ", "найди в интернете", "поищи "
+        )
+        return keywords.any { l.contains(it) }
+    }
+
     fun stopStreaming() {
         streamJob?.cancel()
+        agentEngine.stopCurrentTask()
         _isStreaming.value = false
         setMascotState(MascotState.IDLE_BREATHING)
+    }
+
+    fun undoAgentRun(run: AgentRunEntity) {
+        viewModelScope.launch {
+            agentEngine.taskHistory.undoRun(run).fold(
+                onSuccess = { _statusBanner.value = it },
+                onFailure = { _chatError.value = it.message }
+            )
+        }
     }
 
     fun addNote(title: String, content: String, folder: String = "Общие") {
@@ -271,7 +357,6 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.upsertNote(NoteEntity(title = title.trim().ifEmpty { "Заметка" }, content = content.trim(), folder = folder))
             _statusBanner.value = "Заметка сохранена"
-            setMascotState(MascotState.JOY, 1100)
         }
     }
 
@@ -285,27 +370,15 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             val due = reminderMinutes?.let { System.currentTimeMillis() + it * 60_000L }
             repo.upsertTask(TaskEntity(title = title.trim(), dueAtMillis = due))
             if (reminderMinutes != null && reminderMinutes > 0) {
-                ReminderWorker.schedule(
-                    getApplication(),
-                    title = "Koto напоминает",
-                    body = title.trim(),
-                    delaySeconds = reminderMinutes * 60L
-                )
+                ReminderWorker.schedule(getApplication(), "Koto напоминает", title.trim(), reminderMinutes * 60L)
             }
             _statusBanner.value = if (reminderMinutes != null) "Задача и таймер созданы" else "Задача добавлена"
-            setMascotState(MascotState.JOY, 1100)
         }
     }
 
     fun scheduleQuickTimer(minutes: Int, label: String) {
-        ReminderWorker.schedule(
-            getApplication(),
-            title = "Таймер завершён",
-            body = label.ifBlank { "Прошло $minutes мин." },
-            delaySeconds = minutes.coerceAtLeast(1) * 60L
-        )
+        ReminderWorker.schedule(getApplication(), "Таймер Koto", label.ifBlank { "Прошло $minutes мин." }, minutes.coerceAtLeast(1) * 60L)
         _statusBanner.value = "Таймер запущен на $minutes мин."
-        setMascotState(MascotState.SURPRISE, 1100)
     }
 
     fun toggleTask(task: TaskEntity) {
@@ -319,15 +392,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun addMemory(category: MemoryCategory, key: String, value: String, enabledForAi: Boolean) {
         if (key.isBlank() || value.isBlank()) return
         viewModelScope.launch {
-            repo.upsertMemory(
-                MemoryEntryEntity(
-                    category = category.name,
-                    key = key.trim(),
-                    value = value.trim(),
-                    enabledForAi = enabledForAi
-                )
-            )
-            _statusBanner.value = "Запись добавлена в память"
+            repo.upsertMemory(MemoryEntryEntity(category = category.name, key = key.trim(), value = value.trim(), enabledForAi = enabledForAi))
+            _statusBanner.value = "Запись сохранена"
         }
     }
 
@@ -353,15 +419,13 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             settingsStore.saveSafTreeUri(uri.toString())
             _safFiles.value = safManager.listDirectory(uri.toString())
-            _statusBanner.value = "Папка подключена через SAF"
+            _statusBanner.value = "Папка подключена"
         }
     }
 
     fun searchSaf(query: String) {
         val tree = safTreeUri.value ?: return
-        viewModelScope.launch {
-            _safFiles.value = safManager.searchFiles(tree, query)
-        }
+        viewModelScope.launch { _safFiles.value = safManager.searchFiles(tree, query) }
     }
 
     fun createSafFolder(name: String) {
@@ -377,10 +441,21 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleFileHidden(item: SafFileItem, currentlyHidden: Boolean) {
+    fun sortSafFiles() {
+        val tree = safTreeUri.value ?: return
         viewModelScope.launch {
-            repo.setFileHidden(item.uriString, item.name, !currentlyHidden)
+            safManager.sortFilesByType(tree).fold(
+                onSuccess = {
+                    _safFiles.value = safManager.listDirectory(tree)
+                    _statusBanner.value = it
+                },
+                onFailure = { _chatError.value = it.message }
+            )
         }
+    }
+
+    fun toggleFileHidden(item: SafFileItem, currentlyHidden: Boolean) {
+        viewModelScope.launch { repo.setFileHidden(item.uriString, item.name, !currentlyHidden) }
     }
 
     fun requestFileDelete(item: SafFileItem) {
@@ -452,8 +527,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun updateOverlaySettings(settings: OverlaySettings) {
         viewModelScope.launch {
             settingsStore.saveOverlaySettings(settings)
-            if (settings.enabled) FloatingMascotService.start(getApplication())
-            else FloatingMascotService.stop(getApplication())
+            if (settings.enabled) MascotOverlayService.start(getApplication())
+            else MascotOverlayService.stop(getApplication())
         }
     }
 
@@ -469,6 +544,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             settingsStore.setActiveProvider(provider)
             _fetchedModels.value = emptyList()
+            refreshProviderCatalog()
         }
     }
 
@@ -480,10 +556,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         params: GenerationParams
     ) {
         viewModelScope.launch {
-            if (apiKeyInput.isNotBlank()) {
-                vault.saveApiKey(provider, apiKeyInput)
-            }
+            if (apiKeyInput.isNotBlank()) vault.saveApiKey(provider, apiKeyInput)
             settingsStore.setProviderConfig(provider, baseUrl, model, params)
+            refreshProviderCatalog()
             _statusBanner.value = "Настройки ${provider.displayName} сохранены"
         }
     }

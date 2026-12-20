@@ -13,19 +13,16 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,19 +30,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import com.koto.companion.service.FloatingMascotService
+import androidx.compose.ui.unit.dp
+import com.koto.companion.domain.model.AiProviderType
+import com.koto.companion.overlay.MascotOverlayService
 import com.koto.companion.ui.components.ConfirmationSheetDialog
+import com.koto.companion.ui.components.DockDestination
 import com.koto.companion.ui.components.ExportJsonDialog
 import com.koto.companion.ui.components.KotoBackdrop
+import com.koto.companion.ui.components.KotoFloatingDock
 import com.koto.companion.ui.screens.ChatScreen
 import com.koto.companion.ui.screens.HomeCompanionScreen
-import com.koto.companion.ui.screens.MemoryScreen
-import com.koto.companion.ui.screens.SettingsProvidersScreen
+import com.koto.companion.ui.screens.ProviderDetailScreen
+import com.koto.companion.ui.screens.ProvidersCatalogScreen
+import com.koto.companion.ui.screens.SettingsMemoryScreen
 import com.koto.companion.ui.screens.WorkspaceScreen
 import com.koto.companion.ui.theme.KotoTheme
-import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
 
 class MainActivity : ComponentActivity() {
@@ -56,7 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val initialTab = if (intent?.getBooleanExtra(FloatingMascotService.EXTRA_OPEN_CHAT, false) == true) 1 else 0
+        val initialTab = if (intent?.getBooleanExtra(MascotOverlayService.EXTRA_OPEN_CHAT, false) == true) 1 else 0
 
         setContent {
             val themeMode by vm.themeMode.collectAsState()
@@ -67,23 +70,23 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
 
             KotoTheme(mode = themeMode) {
-                val glass = LocalKotoGlass.current
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
+                var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
                 var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-                val micPermissionLauncher = rememberLauncherForActivityResult(
+                val micLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
                     if (granted) pendingMicAction?.invoke()
                     pendingMicAction = null
                 }
 
-                val notifPermissionLauncher = rememberLauncherForActivityResult(
+                val notifLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { }
 
-                val calendarPermissionLauncher = rememberLauncherForActivityResult(
+                val calendarLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { vm.refreshCalendar() }
 
@@ -99,13 +102,11 @@ class MainActivity : ComponentActivity() {
 
                 val attachmentLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    if (uri != null) vm.attachUri(uri)
-                }
+                ) { uri -> if (uri != null) vm.attachUri(uri) }
 
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
@@ -119,59 +120,43 @@ class MainActivity : ComponentActivity() {
 
                 val requestMic: (() -> Unit) -> Unit = { action ->
                     pendingMicAction = action
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
+
+                val destinations = listOf(
+                    DockDestination("Koto", Icons.Outlined.Pets),
+                    DockDestination("Чат", Icons.Outlined.ChatBubbleOutline),
+                    DockDestination("Дела", Icons.Outlined.FolderOpen),
+                    DockDestination("ИИ", Icons.Outlined.Hub),
+                    DockDestination("Опции", Icons.Outlined.Tune)
+                )
 
                 KotoBackdrop {
                     Scaffold(
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                        bottomBar = {
-                            NavigationBar(containerColor = glass.glassSurfaceStrong) {
-                                NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = { Icon(Icons.Outlined.Pets, contentDescription = null) },
-                                    label = { Text("Koto") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null) },
-                                    label = { Text("Чат") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    icon = { Icon(Icons.Outlined.FolderOpen, contentDescription = null) },
-                                    label = { Text("Дела") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 3,
-                                    onClick = { selectedTab = 3 },
-                                    icon = { Icon(Icons.Outlined.Psychology, contentDescription = null) },
-                                    label = { Text("Память") }
-                                )
-                                NavigationBarItem(
-                                    selected = selectedTab == 4,
-                                    onClick = { selectedTab = 4 },
-                                    icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                                    label = { Text("ИИ") }
-                                )
-                            }
+                        containerColor = Color.Transparent,
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.padding(bottom = 84.dp)
+                            )
                         }
                     ) { innerPadding ->
-                        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()
+                                .padding(bottom = innerPadding.calculateBottomPadding())
+                        ) {
                             when (selectedTab) {
                                 0 -> HomeCompanionScreen(
                                     vm = vm,
                                     onOpenChat = { selectedTab = 1 },
-                                    onRequestMic = requestMic
+                                    onOpenTools = { selectedTab = 2 }
                                 )
                                 1 -> ChatScreen(
                                     vm = vm,
                                     onPickAttachment = {
-                                        attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf"))
+                                        attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json"))
                                     },
                                     onRequestMic = requestMic
                                 )
@@ -179,7 +164,7 @@ class MainActivity : ComponentActivity() {
                                     vm = vm,
                                     onPickSafFolder = { safTreeLauncher.launch(null) },
                                     onRequestCalendar = {
-                                        calendarPermissionLauncher.launch(
+                                        calendarLauncher.launch(
                                             arrayOf(
                                                 Manifest.permission.READ_CALENDAR,
                                                 Manifest.permission.WRITE_CALENDAR
@@ -187,9 +172,33 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 )
-                                3 -> MemoryScreen(vm = vm)
-                                4 -> SettingsProvidersScreen(vm = vm)
+                                3 -> {
+                                    val detail = editingProvider
+                                    if (detail != null) {
+                                        ProviderDetailScreen(
+                                            provider = detail,
+                                            vm = vm,
+                                            onBack = { editingProvider = null }
+                                        )
+                                    } else {
+                                        ProvidersCatalogScreen(
+                                            vm = vm,
+                                            onSelectProvider = { editingProvider = it }
+                                        )
+                                    }
+                                }
+                                4 -> SettingsMemoryScreen(vm = vm)
                             }
+
+                            KotoFloatingDock(
+                                destinations = destinations,
+                                selectedIndex = selectedTab,
+                                onSelect = {
+                                    if (it != 3) editingProvider = null
+                                    selectedTab = it
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
                         }
                     }
                 }
@@ -207,11 +216,15 @@ class MainActivity : ComponentActivity() {
                         jsonText = jsonDump,
                         onDismiss = { vm.clearExportDialog() },
                         onShare = { text ->
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
-                                putExtra(Intent.EXTRA_TEXT, text)
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, "Экспорт памяти Koto"))
+                            context.startActivity(
+                                Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).apply {
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_TEXT, text)
+                                    },
+                                    "Экспорт памяти Koto"
+                                )
+                            )
                         }
                     )
                 }

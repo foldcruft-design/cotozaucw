@@ -168,4 +168,80 @@ class SafFileManager(private val context: Context) {
                 )
             }
         }
+
+    suspend fun createTextFile(
+        treeUriString: String,
+        fileName: String,
+        content: String
+    ): Result<SafFileItem> = withContext(Dispatchers.IO) {
+        val clean = fileName.trim().ifEmpty { "note_${System.currentTimeMillis()}.txt" }
+        val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString))
+            ?: return@withContext Result.failure(IllegalStateException("SAF-папка недоступна"))
+        val mime = when {
+            clean.endsWith(".json", ignoreCase = true) -> "application/json"
+            clean.endsWith(".csv", ignoreCase = true) -> "text/csv"
+            clean.endsWith(".md", ignoreCase = true) -> "text/markdown"
+            else -> "text/plain"
+        }
+        val created = root.createFile(mime, clean)
+            ?: return@withContext Result.failure(IllegalStateException("Не удалось создать файл «$clean»"))
+        runCatching {
+            context.contentResolver.openOutputStream(created.uri)?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("Поток записи недоступен")
+            SafFileItem(
+                uriString = created.uri.toString(),
+                name = created.name ?: clean,
+                isDirectory = false,
+                sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                mimeType = mime,
+                lastModified = created.lastModified()
+            )
+        }
+    }
+
+    suspend fun readTextPreview(
+        fileUriString: String,
+        mimeType: String,
+        maxChars: Int = 4000
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uri = Uri.parse(fileUriString)
+            if (mimeType == "application/pdf") {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Не удалось открыть PDF")
+                val ascii = String(bytes.take(32_000).toByteArray(), Charsets.ISO_8859_1)
+                val header = if (ascii.startsWith("%PDF")) "PDF документ" else "Бинарный файл"
+                val pageEstimate = Regex("/Type\\s*/Page\\b").findAll(ascii).count().coerceAtLeast(1)
+                "$header · размер ${bytes.size} байт · ориентировочно страниц: $pageEstimate. Для полного OCR/извлечения текста из сканов прикрепите файл к запросу с vision-моделью ИИ."
+            } else {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                    val text = reader.readText()
+                    if (text.length > maxChars) text.take(maxChars) + "\n… (показаны первые $maxChars символов)"
+                    else text
+                } ?: throw IllegalStateException("Файл пуст или недоступен")
+            }
+        }
+    }
+
+    suspend fun sortFilesByType(treeUriString: String): Result<String> = withContext(Dispatchers.IO) {
+        val items = listDirectory(treeUriString).filter { !it.isDirectory }
+        if (items.isEmpty()) return@withContext Result.success("Нет файлов для сортировки.")
+        var movedCount = 0
+        items.forEach { item ->
+            val lower = item.name.lowercase()
+            val folder = when {
+                lower.endsWith(".pdf") || lower.endsWith(".doc") || lower.endsWith(".docx") ||
+                    lower.endsWith(".txt") || lower.endsWith(".md") -> "Документы"
+                lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                    lower.endsWith(".webp") -> "Изображения"
+                lower.endsWith(".json") || lower.endsWith(".csv") || lower.endsWith(".xml") -> "Данные"
+                else -> "Разное"
+            }
+            if (moveFileToFolder(item.uriString, treeUriString, folder).isSuccess) {
+                movedCount++
+            }
+        }
+        Result.success("Отсортировано файлов: $movedCount из ${items.size}.")
+    }
 }

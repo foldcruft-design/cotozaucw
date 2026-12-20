@@ -6,105 +6,91 @@ interface KotoMascotStageProps {
   isSpeaking?: boolean;
   size?: number;
   opacity?: number;
+  facingLeft?: boolean;
+  agentProgress?: number | null;
   onTap: () => void;
   onPet: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   interactive?: boolean;
+  showStudioGlow?: boolean;
 }
 
+/**
+ * Pure sprite-only mascot renderer matching KotoMascotEngine.kt / MascotRenderer.kt.
+ * Zero artificial eyes, mouths, or rectangles drawn over Koto's artwork.
+ * Uses strictly uniform proportional scaling (scaleX === scaleY) from the paw pivot.
+ */
 export const KotoMascotStage: React.FC<KotoMascotStageProps> = ({
   state,
   isSpeaking = false,
-  size = 290,
+  size = 300,
   opacity = 1,
+  facingLeft = false,
+  agentProgress = null,
   onTap,
   onPet,
+  onContextMenu,
   interactive = true,
+  showStudioGlow = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [blink, setBlink] = useState(false);
-  const [gaze, setGaze] = useState({ x: 0, y: 0 });
-  const [walkFlip, setWalkFlip] = useState(false);
+  const [idlePose, setIdlePose] = useState<'front' | 'three_quarter' | 'three_quarter_left'>('front');
+  const [gazeX, setGazeX] = useState(0);
   const [petActive, setPetActive] = useState(false);
   const lastPetRef = useRef(0);
   const petTimerRef = useRef<number | null>(null);
 
+  // Subtle autonomous look-around when resting calmly
   useEffect(() => {
+    if (state !== 'idle') return;
     let mounted = true;
-    let timer: number;
     const schedule = () => {
-      if (!mounted) return;
-      if (state === 'sleep' || state === 'purr') {
-        setBlink(true);
-        return;
-      }
-      if (state === 'blink') {
-        setBlink(true);
-        timer = window.setTimeout(() => {
-          setBlink(false);
-          timer = window.setTimeout(schedule, 650);
-        }, 180);
-        return;
-      }
-      setBlink(false);
-      const wait = 2600 + Math.random() * 3400;
-      timer = window.setTimeout(() => {
+      const wait = 3400 + Math.random() * 3200;
+      return window.setTimeout(() => {
         if (!mounted) return;
-        setBlink(true);
-        timer = window.setTimeout(() => {
-          setBlink(false);
-          schedule();
-        }, 145);
+        const r = Math.random();
+        setIdlePose(r < 0.25 ? 'three_quarter' : r < 0.5 ? 'three_quarter_left' : 'front');
+        timerId = schedule();
       }, wait);
     };
-    schedule();
+    let timerId = schedule();
     return () => {
       mounted = false;
-      window.clearTimeout(timer);
+      window.clearTimeout(timerId);
     };
-  }, [state]);
-
-  useEffect(() => {
-    if (state !== 'walk') {
-      setWalkFlip(false);
-      return;
-    }
-    const id = window.setInterval(() => setWalkFlip((f) => !f), 1150);
-    return () => window.clearInterval(id);
   }, [state]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interactive || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
-    setGaze({
-      x: Math.max(-1, Math.min(1, nx)),
-      y: Math.max(-1, Math.min(1, ny)),
-    });
-    if (e.buttons === 1 || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) {
+    setGazeX(Math.max(-1, Math.min(1, nx)));
+
+    if (e.buttons === 1) {
       const now = Date.now();
-      if (now - lastPetRef.current > 450 && e.buttons === 1) {
+      if (now - lastPetRef.current > 420) {
         lastPetRef.current = now;
         setPetActive(true);
         onPet();
         if (petTimerRef.current) window.clearTimeout(petTimerRef.current);
-        petTimerRef.current = window.setTimeout(() => setPetActive(false), 1200);
+        petTimerRef.current = window.setTimeout(() => setPetActive(false), 1100);
       }
     }
   };
 
   const meta = MASCOT_STATES.find((s) => s.id === state) ?? MASCOT_STATES[0];
+
   let poseKey = meta.pose;
-  if (state === 'walk') {
-    poseKey = walkFlip ? 'side_left' : 'side_right';
-  } else if (state === 'gaze' || state === 'curious') {
-    if (gaze.x > 0.35) poseKey = 'three_quarter';
-    else if (gaze.x < -0.35) poseKey = 'three_quarter_left';
-    else if (state === 'gaze') poseKey = 'front';
+  if (state === 'idle') {
+    poseKey = idlePose;
+  } else if (state === 'walk') {
+    poseKey = facingLeft ? 'side_left' : 'side_right';
+  } else if (state === 'curious' || state === 'gaze') {
+    if (gazeX > 0.3) poseKey = 'three_quarter';
+    else if (gazeX < -0.3) poseKey = 'three_quarter_left';
   }
 
   const spriteSrc = KOTO_SPRITES[poseKey];
-  const isFront = poseKey === 'front';
 
   const animClass = isSpeaking
     ? 'anim-speak'
@@ -125,26 +111,27 @@ export const KotoMascotStage: React.FC<KotoMascotStageProps> = ({
   const extraTransform = (() => {
     const tilt =
       state === 'head_tilt'
-        ? 7
+        ? 4.0
         : state === 'confused'
-          ? -6.5
-          : state === 'gaze'
-            ? gaze.x * 7
-            : 0;
+          ? -4.2
+          : state === 'thinking'
+            ? 2.4
+            : state === 'gaze'
+              ? gazeX * 3.5
+              : 0;
     const scale =
       state === 'surprise' || state === 'tap'
-        ? 1.05
+        ? 1.04
         : state === 'sad'
-          ? 0.96
+          ? 0.97
           : 1;
-    const tx = state === 'gaze' ? gaze.x * 8 : 0;
-    const ty = state === 'surprise' ? -10 : state === 'tap' ? -8 : 0;
-    return `translate3d(${tx}px, ${ty}px, 0) rotate(${tilt}deg) scale(${scale})`;
+    const ty = state === 'surprise' || state === 'tap' ? -6 : 0;
+    return `translate3d(0px, ${ty}px, 0) rotate(${tilt}deg) scale(${scale})`;
   })();
 
-  const showClosedLids = isFront && (blink || state === 'sleep' || state === 'purr' || petActive);
-  const showHappyArc = state === 'purr' || petActive || state === 'joy';
-  const showMouth = isFront && (isSpeaking || state === 'yawn');
+  const radius = 46;
+  const circumference = 2 * Math.PI * radius;
+  const showProgress = agentProgress !== null && agentProgress >= 0 && agentProgress <= 1;
 
   return (
     <div
@@ -153,6 +140,7 @@ export const KotoMascotStage: React.FC<KotoMascotStageProps> = ({
       tabIndex={0}
       aria-label={`Koto — ${meta.label}`}
       onClick={onTap}
+      onContextMenu={onContextMenu}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -160,27 +148,64 @@ export const KotoMascotStage: React.FC<KotoMascotStageProps> = ({
         }
       }}
       onPointerMove={handlePointerMove}
-      onPointerLeave={() => setGaze({ x: 0, y: 0 })}
-      style={{ width: size, height: size, opacity }}
-      className="relative select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7b8862] rounded-3xl flex items-center justify-center touch-none"
+      onPointerLeave={() => setGazeX(0)}
+      style={{
+        width: size,
+        height: size,
+        opacity: state === 'sleep' ? opacity * 0.88 : opacity,
+      }}
+      className="relative select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#66744e]/60 rounded-full flex items-center justify-center touch-none transition-opacity duration-300"
     >
-      {/* Ground contact shadow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-[4%] left-1/2 -translate-x-1/2 w-[58%] h-[6%] rounded-full bg-black/15 dark:bg-black/45 blur-[6px]"
-      />
-
-      {/* Soft olive halo ring only when petting / purring */}
-      {(state === 'purr' || petActive) && (
+      {/* Natural soft studio light backdrop (no heavy border box) */}
+      {showStudioGlow && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-4 rounded-full border border-[#8e9b75]/45 transition-opacity duration-200"
+          className="pointer-events-none absolute -inset-4 rounded-full bg-[radial-gradient(circle,rgba(155,170,130,0.16)_0%,rgba(255,255,255,0.0)_68%)] dark:bg-[radial-gradient(circle,rgba(155,170,130,0.12)_0%,rgba(0,0,0,0.0)_68%)]"
         />
       )}
 
+      {/* Subtle ground contact shadow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-[6%] left-1/2 -translate-x-1/2 w-[56%] h-[7%] rounded-full bg-black/14 dark:bg-black/48 blur-[7px]"
+      />
+
+      {/* Optional outer agent progress ring (never overlaps Koto's face) */}
+      {showProgress && (
+        <svg
+          viewBox="0 0 100 100"
+          className="pointer-events-none absolute inset-0 w-full h-full -rotate-90"
+          aria-hidden="true"
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeOpacity="0.14"
+            strokeWidth="1.6"
+            className="text-neutral-600 dark:text-neutral-300"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r={radius}
+            fill="none"
+            stroke="#7b8a60"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={circumference * (1 - Math.max(0.04, agentProgress))}
+            className="transition-[stroke-dashoffset] duration-300"
+          />
+        </svg>
+      )}
+
+      {/* Crisp original sprite only */}
       <div
         className="relative w-full h-full transition-transform duration-200 ease-out will-change-transform"
-        style={{ transform: extraTransform }}
+        style={{ transform: extraTransform, transformOrigin: '50% 92%' }}
       >
         <div className={`relative w-full h-full ${animClass} will-change-transform`}>
           <img
@@ -188,58 +213,8 @@ export const KotoMascotStage: React.FC<KotoMascotStageProps> = ({
             alt={`Koto — ${meta.label}`}
             draggable={false}
             referrerPolicy="no-referrer"
-            className="w-full h-full object-contain pointer-events-none"
+            className="w-full h-full object-contain pointer-events-none transition-opacity duration-150"
           />
-
-          {/* Fur-matched SVG eyelids & subtle mouth sync aligned to koto_front.png (512x512) */}
-          {(showClosedLids || showMouth) && (
-            <svg
-              viewBox="0 0 512 512"
-              className="pointer-events-none absolute inset-0 w-full h-full"
-              aria-hidden="true"
-            >
-              {showClosedLids && (
-                <>
-                  {/* Left eye measured center: (204, 196) */}
-                  <rect x="171" y="168" width="66" height="56" rx="26" fill="#B0A9AE" />
-                  <path
-                    d={
-                      showHappyArc
-                        ? 'M 178 201 Q 204 176 230 201'
-                        : 'M 178 194 Q 204 212 230 194'
-                    }
-                    stroke="#28262A"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                  {/* Right eye measured center: (315, 189) */}
-                  <rect x="283" y="162" width="64" height="54" rx="25" fill="#BEB9BC" />
-                  <path
-                    d={
-                      showHappyArc
-                        ? 'M 290 194 Q 315 170 340 194'
-                        : 'M 290 187 Q 315 204 340 187'
-                    }
-                    stroke="#28262A"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                </>
-              )}
-              {showMouth && (
-                <ellipse
-                  cx="258"
-                  cy="262"
-                  rx={state === 'yawn' ? 14 : 9}
-                  ry={state === 'yawn' ? 18 : 7}
-                  fill="#453638"
-                  opacity="0.88"
-                />
-              )}
-            </svg>
-          )}
         </div>
       </div>
     </div>

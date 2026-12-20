@@ -51,13 +51,13 @@
         </activity>
 
         <service
-            android:name=".service.FloatingMascotService"
+            android:name=".overlay.MascotOverlayService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Interactive floating AI companion mascot overlay explicitly enabled by the user" />
+                android:value="Interactive desktop pet AI companion overlay explicitly enabled by the user" />
         </service>
 
         <provider

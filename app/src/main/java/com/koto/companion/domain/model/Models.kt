@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 
 enum class AiProviderType(
     val displayName: String,
+    val shortCode: String,
     val defaultBaseUrl: String,
     val supportsCustomBaseUrl: Boolean,
     val defaultModelHint: String,
@@ -12,6 +13,7 @@ enum class AiProviderType(
 ) {
     OPENAI(
         displayName = "OpenAI",
+        shortCode = "OAI",
         defaultBaseUrl = "https://api.openai.com/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "gpt-4o-mini",
@@ -20,6 +22,7 @@ enum class AiProviderType(
     ),
     GEMINI(
         displayName = "Google Gemini",
+        shortCode = "GMN",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
         supportsCustomBaseUrl = false,
         defaultModelHint = "gemini-2.5-flash",
@@ -28,6 +31,7 @@ enum class AiProviderType(
     ),
     ANTHROPIC(
         displayName = "Anthropic Claude",
+        shortCode = "ANT",
         defaultBaseUrl = "https://api.anthropic.com/v1",
         supportsCustomBaseUrl = false,
         defaultModelHint = "claude-3-5-sonnet-20241022",
@@ -36,6 +40,7 @@ enum class AiProviderType(
     ),
     DEEPSEEK(
         displayName = "DeepSeek",
+        shortCode = "DSK",
         defaultBaseUrl = "https://api.deepseek.com",
         supportsCustomBaseUrl = true,
         defaultModelHint = "deepseek-chat",
@@ -44,6 +49,7 @@ enum class AiProviderType(
     ),
     MISTRAL(
         displayName = "Mistral AI",
+        shortCode = "MST",
         defaultBaseUrl = "https://api.mistral.ai/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "mistral-small-latest",
@@ -52,6 +58,7 @@ enum class AiProviderType(
     ),
     GROQ(
         displayName = "Groq",
+        shortCode = "GRQ",
         defaultBaseUrl = "https://api.groq.com/openai/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "llama-3.3-70b-versatile",
@@ -60,6 +67,7 @@ enum class AiProviderType(
     ),
     OPENROUTER(
         displayName = "OpenRouter",
+        shortCode = "OR",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "openrouter/auto",
@@ -68,6 +76,7 @@ enum class AiProviderType(
     ),
     XAI(
         displayName = "xAI",
+        shortCode = "XAI",
         defaultBaseUrl = "https://api.x.ai/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "grok-2-latest",
@@ -76,6 +85,7 @@ enum class AiProviderType(
     ),
     QWEN(
         displayName = "Qwen (DashScope)",
+        shortCode = "QWN",
         defaultBaseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "qwen-plus",
@@ -83,7 +93,8 @@ enum class AiProviderType(
         apiFormat = ApiFormat.OPENAI_COMPATIBLE
     ),
     CUSTOM(
-        displayName = "Пользовательский OpenAI API",
+        displayName = "Пользовательский API",
+        shortCode = "API",
         defaultBaseUrl = "http://10.0.2.2:11434/v1",
         supportsCustomBaseUrl = true,
         defaultModelHint = "custom-model",
@@ -105,13 +116,12 @@ data class GenerationParams(
     val topP: Float = 0.95f
 )
 
-data class ProviderConfig(
+data class ProviderSummary(
     val type: AiProviderType,
-    val apiKey: String = "",
-    val baseUrl: String = type.defaultBaseUrl,
-    val selectedModel: String = "",
-    val availableModels: List<String> = emptyList(),
-    val params: GenerationParams = GenerationParams()
+    val configured: Boolean,
+    val model: String,
+    val baseUrl: String,
+    val isActive: Boolean
 )
 
 sealed interface AiStreamEvent {
@@ -143,25 +153,29 @@ enum class MemoryCategory(val label: String) {
     CHARACTER("Характер Koto")
 }
 
+/**
+ * Clean natural mascot states rendered exclusively via exact reference sprites
+ * and proportional organic motion — zero drawn primitives over Koto's face.
+ */
 enum class MascotState(val label: String) {
-    IDLE_BREATHING("Дыхание"),
-    BLINK("Моргание"),
-    EAR_WIGGLE("Уши"),
-    HEAD_TILT("Наклон головы"),
-    SLEEP("Сон"),
-    WAKE("Пробуждение"),
-    YAWN("Зевание"),
-    JOY("Радость"),
+    IDLE_BREATHING("Спокойно"),
+    BLINK("Отдых"),
+    EAR_WIGGLE("Слушает"),
+    HEAD_TILT("Интерес"),
+    SLEEP("Спит"),
+    WAKE("Просыпается"),
+    YAWN("Зевает"),
+    JOY("Радуется"),
     SURPRISE("Удивление"),
     CURIOUS("Любопытство"),
-    CONFUSED("Замешательство"),
-    SAD("Грусть"),
-    THINKING("Размышление"),
-    STRETCH("Потягивание"),
-    WALK("Ходьба"),
-    TAP_REACT("Реакция на нажатие"),
-    GAZE_TRACK("Слежение за пальцем"),
-    PURR("Мурлыканье")
+    CONFUSED("Уточняет"),
+    SAD("Грустит"),
+    THINKING("Думает"),
+    STRETCH("Потягивается"),
+    WALK("Гуляет"),
+    TAP_REACT("Привет"),
+    GAZE_TRACK("Смотрит"),
+    PURR("Мурлычет")
 }
 
 enum class MascotPose {
@@ -179,7 +193,8 @@ enum class PendingToolKind(val label: String) {
     MOVE_FILE("Перемещение файла"),
     RENAME_FILE("Переименование файла"),
     COPY_FILE("Копирование файла"),
-    DELETE_MEMORY("Удаление памяти")
+    DELETE_MEMORY("Удаление памяти"),
+    CREATE_CALENDAR("Добавление события")
 }
 
 data class PendingConfirmation(
@@ -194,9 +209,10 @@ data class PendingConfirmation(
 
 data class OverlaySettings(
     val enabled: Boolean = false,
-    val scale: Float = 0.85f,
-    val opacity: Float = 0.96f,
-    val snapToEdge: Boolean = true,
+    val scale: Float = 0.92f,
+    val opacity: Float = 1.0f,
+    val snapToEdge: Boolean = false,
+    val autonomousWalk: Boolean = true,
     val sleepWhenIdle: Boolean = true,
     val disableOnFullscreen: Boolean = true,
     val batterySaver: Boolean = false
@@ -204,14 +220,14 @@ data class OverlaySettings(
 
 data class VoiceSettings(
     val speechRate: Float = 1.0f,
-    val speechPitch: Float = 1.05f,
+    val speechPitch: Float = 1.0f,
     val voiceName: String = "",
     val ttsEnabled: Boolean = true,
     val micEnabled: Boolean = true
 )
 
 enum class AppThemeMode(val label: String) {
-    SYSTEM("Системная"),
+    SYSTEM("Авто"),
     LIGHT("Светлая"),
     DARK("Тёмная")
 }
@@ -220,4 +236,52 @@ data class PrivacySettings(
     val includeMemoryInPrompts: Boolean = false,
     val includeNotesInPrompts: Boolean = false,
     val includeTasksInPrompts: Boolean = false
+)
+
+/* --- Agent Engine Domain Models --- */
+
+enum class ToolRiskLevel { SAFE, CONFIRM_REQUIRED }
+
+enum class AgentStepStatus {
+    PENDING,
+    RUNNING,
+    AWAITING_CONFIRM,
+    VERIFIED,
+    FAILED,
+    CANCELLED
+}
+
+@Serializable
+data class PlannedToolStep(
+    val id: String,
+    val toolName: String,
+    val title: String,
+    val argumentsJson: String = "{}",
+    val requiresConfirmation: Boolean = false,
+    val reversible: Boolean = false
+)
+
+data class AgentStepState(
+    val step: PlannedToolStep,
+    val status: AgentStepStatus = AgentStepStatus.PENDING,
+    val outputMessage: String = "",
+    val undoToken: String? = null
+)
+
+data class AgentExecutionSnapshot(
+    val runId: String = "",
+    val goal: String = "",
+    val isRunning: Boolean = false,
+    val progress: Float = 0f,
+    val statusLabel: String = "",
+    val steps: List<AgentStepState> = emptyList(),
+    val pendingStepConfirmation: AgentStepState? = null,
+    val summary: String = "",
+    val error: String? = null
+)
+
+data class UndoRecord(
+    val kind: String, // "delete_note" | "delete_task" | "delete_file" | "rename_file"
+    val targetId: String,
+    val previousValue: String = ""
 )
