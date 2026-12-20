@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import com.koto.companion.domain.model.OverlaySettings
+import com.koto.companion.domain.model.PlannedToolStep
 import com.koto.companion.domain.model.WalkFrequency
 import com.koto.companion.overlay.AdaptiveBehaviorEvaluator
 import com.koto.companion.overlay.AnimationController
@@ -34,11 +35,13 @@ import com.koto.companion.overlay.ProactiveEventKind
 import com.koto.companion.widgets.KotoGlassTokens
 import com.koto.companion.widgets.WidgetContrastMode
 import com.koto.companion.widgets.WidgetGlassStyle
+import com.koto.companion.widgets.WidgetSpec
 import com.koto.companion.widgets.WidgetSpecParser
 import com.koto.companion.widgets.WidgetTemplate
 import com.koto.companion.widgets.WidgetTint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -611,5 +614,137 @@ class KotoCoreTests {
     fun widgetSpecParser_supportsLocalModelAndAgentStatusTemplates() {
         assertEquals(WidgetTemplate.LOCAL_MODEL, WidgetSpecParser.generateFromPrompt("Статус локальной модели GGUF").template)
         assertEquals(WidgetTemplate.AGENT_STATUS, WidgetSpecParser.generateFromPrompt("Статус агента и прогресс задачи").template)
+    }
+
+    @Test
+    fun qwen3_0_6bCatalogAndTuning_usesF16KvAndFitsAce3() {
+        val qwen3 = com.koto.companion.data.localai.LocalModelCatalog.findById("qwen3-0.6b-q4km")
+        assertNotNull(qwen3)
+        assertEquals("Qwen3", qwen3!!.family)
+        assertEquals("b5401", qwen3.minLlamaTag)
+        val tuning = com.koto.companion.data.localai.DeviceTuningMath.recommendTuning(
+            profile = com.koto.companion.data.localai.PerformanceProfile.BALANCED,
+            cpuCores = 8,
+            safeModelBudgetMb = 9000L,
+            modelEstimatedRamMb = qwen3.estimatedRamMb,
+            thermalLevel = com.koto.companion.data.localai.ThermalLevel.NORMAL,
+            vulkanReady = false,
+            isOnePlusAce3 = true
+        )
+        assertEquals("f16", tuning.kvCacheType)
+        assertTrue(tuning.nCtx >= 2048)
+        assertEquals(0, tuning.gpuLayers)
+    }
+
+    @Test
+    fun ggufHeaderValidator_acceptsValidAndRejectsCorruptFiles() {
+        val validFile = java.io.File.createTempFile("koto_valid_", ".gguf")
+        val corruptMagic = java.io.File.createTempFile("koto_bad_magic_", ".gguf")
+        val corruptVer = java.io.File.createTempFile("koto_bad_ver_", ".gguf")
+        val tinyFile = java.io.File.createTempFile("koto_tiny_", ".gguf")
+        try {
+            val validHdr = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            validHdr.put("GGUF".toByteArray(Charsets.US_ASCII))
+            validHdr.putInt(3)
+            validHdr.putLong(120L)
+            validHdr.putLong(24L)
+            validFile.writeBytes(validHdr.array())
+            val ok = com.koto.companion.data.localai.ModelDownloadManager.verifyGgufHeader(validFile)
+            assertTrue(ok.valid)
+            assertEquals(3, ok.version)
+            assertEquals(120L, ok.tensorCount)
+
+            corruptMagic.writeBytes(ByteArray(24) { 0x42 })
+            assertFalse(com.koto.companion.data.localai.ModelDownloadManager.verifyGgufHeader(corruptMagic).valid)
+
+            val badVerHdr = java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            badVerHdr.put("GGUF".toByteArray(Charsets.US_ASCII))
+            badVerHdr.putInt(99)
+            badVerHdr.putLong(10L)
+            badVerHdr.putLong(5L)
+            corruptVer.writeBytes(badVerHdr.array())
+            assertFalse(com.koto.companion.data.localai.ModelDownloadManager.verifyGgufHeader(corruptVer).valid)
+
+            tinyFile.writeBytes("GGUF".toByteArray(Charsets.US_ASCII))
+            assertFalse(com.koto.companion.data.localai.ModelDownloadManager.verifyGgufHeader(tinyFile).valid)
+        } finally {
+            validFile.delete()
+            corruptMagic.delete()
+            corruptVer.delete()
+            tinyFile.delete()
+        }
+    }
+
+    @Test
+    fun contentRangeValidator_rejectsMismatchedResumeOffset() {
+        val valid = com.koto.companion.data.localai.ModelDownloadManager.validateContentRangeForResume("bytes 100-999/1000", 100L)
+        assertNotNull(valid)
+        assertEquals(1000L, valid!!.total)
+        assertNull(com.koto.companion.data.localai.ModelDownloadManager.validateContentRangeForResume("bytes 0-999/1000", 100L))
+        assertNull(com.koto.companion.data.localai.ModelDownloadManager.validateContentRangeForResume("bytes 100-1000/1000", 100L))
+        assertNull(com.koto.companion.data.localai.ModelDownloadManager.validateContentRangeForResume(null, 100L))
+    }
+
+    @Test
+    fun agentOperationKeys_areDeterministicAndSubstituteOutputs() {
+        val step = PlannedToolStep(id = "s1", toolName = "create_note", title = "Заметка", argumentsJson = """{"content":"{{prev_output}}","ref":"{{prev_id}}"}""")
+        val key1 = com.koto.companion.agent.AgentOperationKeys.buildOpId("run-1", 0, step)
+        val key2 = com.koto.companion.agent.AgentOperationKeys.buildOpId("run-1", 0, step)
+        val key3 = com.koto.companion.agent.AgentOperationKeys.buildOpId("run-1", 1, step)
+        assertEquals(key1, key2)
+        assertNotEquals(key1, key3)
+
+        val resolved = com.koto.companion.agent.AgentOperationKeys.substitutePreviousOutputs(step.argumentsJson, "Привет \"мир\"", "42")
+        assertTrue(resolved.contains("Привет \\\"мир\\\""))
+        assertTrue(resolved.contains("\"ref\":\"42\""))
+    }
+
+    @Test
+    fun safIntegrityVerifier_requiresExactSizeAndHashAndPermission() {
+        assertTrue(com.koto.companion.domain.tools.SafIntegrityVerifier.matches(1024L, "abc123", 1024L, "ABC123"))
+        assertFalse(com.koto.companion.domain.tools.SafIntegrityVerifier.matches(1024L, "abc123", 1020L, "abc123"))
+        assertFalse(com.koto.companion.domain.tools.SafIntegrityVerifier.matches(1024L, "abc123", 1024L, "def456"))
+        assertTrue(com.koto.companion.domain.tools.SafIntegrityVerifier.isPermissionStillGranted("content://tree/1", setOf("content://tree/1")))
+        assertFalse(com.koto.companion.domain.tools.SafIntegrityVerifier.isPermissionStillGranted("content://tree/2", setOf("content://tree/1")))
+    }
+
+    @Test
+    fun projectAnalyzer_excludesSecretsAndScrubsTokensFromRag() {
+        assertTrue(com.koto.companion.workspace.ProjectAnalyzer.isSecretFile(".env"))
+        assertTrue(com.koto.companion.workspace.ProjectAnalyzer.isSecretFile("app/google-services.json"))
+        assertTrue(com.koto.companion.workspace.ProjectAnalyzer.isSecretFile("keys/release.jks"))
+        assertFalse(com.koto.companion.workspace.ProjectAnalyzer.isTextSourceFile(".env.local"))
+
+        val dirty = "val apiKey = \"AIzaSyExampleKey123456789012345\"\nfun auth() { val token = \"sk-1234567890abcdef12345\" }"
+        val scrubbed = com.koto.companion.workspace.ProjectAnalyzer.scrubSecrets(dirty)
+        assertFalse(scrubbed.contains("AIzaSyExampleKey"))
+        assertFalse(scrubbed.contains("sk-1234567890"))
+        assertTrue(scrubbed.contains("[REDACTED_SECRET]"))
+    }
+
+    @Test
+    fun widgetBindingResolver_keepsMultipleInstancesIndependent() {
+        val w1 = WidgetSpec(id = 1L, title = "Таймер", template = WidgetTemplate.TIMER)
+        val w2 = WidgetSpec(id = 2L, title = "Задачи", template = WidgetTemplate.CHECKLIST)
+        val bindings = mapOf(101 to 1L, 102 to 2L)
+
+        assertEquals(1L, com.koto.companion.widgets.WidgetBindingResolver.resolve(101, bindings, listOf(w1, w2))?.id)
+        assertEquals(2L, com.koto.companion.widgets.WidgetBindingResolver.resolve(102, bindings, listOf(w1, w2))?.id)
+        assertNull(com.koto.companion.widgets.WidgetBindingResolver.resolve(999, bindings, listOf(w1, w2)))
+    }
+
+    @Test
+    fun localRuntimeState_tracksCancellingAndTemplateFlags() {
+        val st = com.koto.companion.data.localai.LocalRuntimeState(
+            loadedModelId = "qwen3-0.6b-q4km",
+            loadedModelName = "Qwen3 0.6B Instruct",
+            loadedArch = "qwen3",
+            usesEmbeddedTemplate = true,
+            isGenerating = true,
+            isCancelling = true
+        )
+        assertTrue(st.usesEmbeddedTemplate)
+        assertTrue(st.isCancelling)
+        assertEquals("qwen3", st.loadedArch)
     }
 }

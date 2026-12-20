@@ -37,8 +37,45 @@ object ProjectAnalyzer {
 
     fun isIgnoredSegment(segment: String): Boolean = segment in ignoredDirs
 
+    private val secretExactNames = setOf(
+        ".env", "local.properties", "google-services.json", "credentials.json",
+        "id_rsa", "id_ed25519", "id_ecdsa", "keystore.properties", "secrets.json", "secrets.xml"
+    )
+
+    private val secretExtensions = setOf("jks", "keystore", "p12", "pfx", "pem", "key", "secret")
+
+    private val secretValuePatterns = listOf(
+        Regex("""AIza[0-9A-Za-z_\-]{20,}"""),
+        Regex("""sk-[0-9A-Za-z_\-]{16,}"""),
+        Regex("""ghp_[0-9A-Za-z]{20,}"""),
+        Regex("""(?i)Bearer\s+[0-9A-Za-z._\-]{16,}"""),
+        Regex("""(?i)(api[_-]?key|secret|password|access[_-]?token|private[_-]?key)\s*[:=]\s*["']?[^"'\s,;]{8,}["']?""")
+    )
+
+    fun isSecretFile(relativePath: String): Boolean {
+        val name = relativePath.substringAfterLast('/').lowercase()
+        if (name in secretExactNames || name.startsWith(".env.")) return true
+        if (name.startsWith("service-account") && name.endsWith(".json")) return true
+        val ext = name.substringAfterLast('.', "")
+        return ext in secretExtensions
+    }
+
+    fun scrubSecrets(content: String): String {
+        var out = content
+        secretValuePatterns.forEach { rx ->
+            out = rx.replace(out) { m ->
+                val g1 = m.groupValues.getOrNull(1).orEmpty()
+                if (g1.isNotBlank()) "$g1=[REDACTED_SECRET]" else "[REDACTED_SECRET]"
+            }
+        }
+        return out
+    }
+
+    fun computeContentHash(content: String): String = sha256Short(content)
+
     fun isTextSourceFile(fileName: String): Boolean {
         val lower = fileName.lowercase()
+        if (isSecretFile(lower)) return false
         if (lower == "cmakelists.txt" || lower == "gradlew" || lower == "dockerfile" || lower == ".gitignore") return true
         val ext = lower.substringAfterLast('.', "")
         return ext in textExtensions
@@ -184,9 +221,11 @@ object ProjectAnalyzer {
         if (tokens.isEmpty() || filesWithContent.isEmpty()) return emptyList()
 
         val scored = filesWithContent.mapNotNull { (meta, content) ->
+            if (isSecretFile(meta.relativePath)) return@mapNotNull null
+            val safeContent = scrubSecrets(content)
             val pathLower = meta.relativePath.lowercase()
             val symLower = meta.symbols.joinToString(" ").lowercase()
-            val contentLower = content.lowercase()
+            val contentLower = safeContent.lowercase()
             var score = 0.0
             tokens.forEach { t ->
                 if (pathLower.contains(t)) score += 6.0
@@ -195,7 +234,7 @@ object ProjectAnalyzer {
                 score += hits * 1.2
             }
             if (score <= 0.0) return@mapNotNull null
-            val snippet = extractBestWindow(content, tokens, maxChars = 1100)
+            val snippet = extractBestWindow(safeContent, tokens, maxChars = 1100)
             ProjectRagSnippet(
                 relativePath = meta.relativePath,
                 language = meta.language,

@@ -5,13 +5,40 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+set(KOTO_LLAMA_TAG "b5401" CACHE STRING "Pinned ggml-org/llama.cpp release tag")
 option(KOTO_ENABLE_VULKAN "Enable experimental Vulkan backend for Adreno GPUs" OFF)
+option(KOTO_ALLOW_NO_LLAMA "Allow building JNI diagnostics shell without llama.cpp (forbidden for release/CI APKs)" OFF)
 
 # Locate llama.cpp sources (cloned by CI or vendored locally into app/src/main/cpp/llama.cpp)
 set(LLAMA_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp")
 
-if(EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
-    message(STATUS "Koto NDK: building real llama.cpp from ${LLAMA_SRC_DIR}")
+if(EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt" AND EXISTS "${LLAMA_SRC_DIR}/include/llama.h")
+    message(STATUS "Koto NDK: building real llama.cpp (${KOTO_LLAMA_TAG}) from ${LLAMA_SRC_DIR}")
+
+    # Inspect actual cloned llama.h so b5401+ API transitions are detected accurately at configure time.
+    file(READ "${LLAMA_SRC_DIR}/include/llama.h" _KOTO_LLAMA_H_CONTENT)
+
+    set(KOTO_LLAMA_HAS_MEMORY_CLEAR 0)
+    if(_KOTO_LLAMA_H_CONTENT MATCHES "llama_memory_clear")
+        set(KOTO_LLAMA_HAS_MEMORY_CLEAR 1)
+    endif()
+
+    set(KOTO_LLAMA_HAS_KV_SELF_CLEAR 0)
+    if(_KOTO_LLAMA_H_CONTENT MATCHES "llama_kv_self_clear")
+        set(KOTO_LLAMA_HAS_KV_SELF_CLEAR 1)
+    endif()
+
+    set(KOTO_LLAMA_HAS_MODEL_CHAT_TEMPLATE 0)
+    if(_KOTO_LLAMA_H_CONTENT MATCHES "llama_model_chat_template")
+        set(KOTO_LLAMA_HAS_MODEL_CHAT_TEMPLATE 1)
+    endif()
+
+    set(KOTO_LLAMA_HAS_META_VAL_STR 0)
+    if(_KOTO_LLAMA_H_CONTENT MATCHES "llama_model_meta_val_str")
+        set(KOTO_LLAMA_HAS_META_VAL_STR 1)
+    endif()
+
+    message(STATUS "Koto NDK API flags: mem_clear=${KOTO_LLAMA_HAS_MEMORY_CLEAR} kv_self_clear=${KOTO_LLAMA_HAS_KV_SELF_CLEAR} model_tmpl=${KOTO_LLAMA_HAS_MODEL_CHAT_TEMPLATE} meta_str=${KOTO_LLAMA_HAS_META_VAL_STR}")
 
     set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
     set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -25,8 +52,6 @@ if(EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
     set(GGML_CPU ON CACHE BOOL "" FORCE)
 
     if(ANDROID_ABI STREQUAL "arm64-v8a")
-        # Baseline ARMv8.2-A with NEON + DotProd + FP16: fast on Snapdragon 8 Gen 2 (OnePlus Ace 3)
-        # while remaining compatible with modern ARM64 Android phones.
         set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} -O3 -DNDEBUG")
         set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -DNDEBUG")
     endif()
@@ -56,6 +81,11 @@ if(EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
     )
     target_compile_definitions(koto_llama PRIVATE
         KOTO_HAS_LLAMA_CPP=1
+        KOTO_LLAMA_TAG="${KOTO_LLAMA_TAG}"
+        KOTO_LLAMA_HAS_MEMORY_CLEAR=${KOTO_LLAMA_HAS_MEMORY_CLEAR}
+        KOTO_LLAMA_HAS_KV_SELF_CLEAR=${KOTO_LLAMA_HAS_KV_SELF_CLEAR}
+        KOTO_LLAMA_HAS_MODEL_CHAT_TEMPLATE=${KOTO_LLAMA_HAS_MODEL_CHAT_TEMPLATE}
+        KOTO_LLAMA_HAS_META_VAL_STR=${KOTO_LLAMA_HAS_META_VAL_STR}
         $<$<BOOL:${KOTO_VULKAN_ACTIVE}>:KOTO_HAS_VULKAN=1>
         $<$<NOT:$<BOOL:${KOTO_VULKAN_ACTIVE}>>:KOTO_HAS_VULKAN=0>
     )
@@ -63,14 +93,22 @@ if(EXISTS "${LLAMA_SRC_DIR}/CMakeLists.txt")
     if(KOTO_VULKAN_ACTIVE)
         target_link_libraries(koto_llama PRIVATE vulkan)
     endif()
-else()
-    message(WARNING "Koto NDK: llama.cpp directory missing at ${LLAMA_SRC_DIR}. Building diagnostics-only JNI shell (clone ggml-org/llama.cpp tag b4900 to enable local inference).")
+elseif(KOTO_ALLOW_NO_LLAMA)
+    message(WARNING "Koto NDK: KOTO_ALLOW_NO_LLAMA=ON — building diagnostics-only JNI shell (NOT suitable for production APK).")
     add_library(koto_llama SHARED koto_llama_jni.cpp)
     target_compile_definitions(koto_llama PRIVATE
         KOTO_HAS_LLAMA_CPP=0
         KOTO_HAS_VULKAN=0
+        KOTO_LLAMA_TAG="${KOTO_LLAMA_TAG}"
     )
     target_link_libraries(koto_llama PRIVATE log android)
+else()
+    message(FATAL_ERROR
+        "Koto NDK: llama.cpp sources missing at ${LLAMA_SRC_DIR}. "
+        "Building an APK with a non-functional JNI stub is forbidden. "
+        "Clone ggml-org/llama.cpp tag ${KOTO_LLAMA_TAG} into app/src/main/cpp/llama.cpp "
+        "(or pass -DKOTO_ALLOW_NO_LLAMA=ON strictly for local host diagnostics)."
+    )
 endif()
 
 # Enforce 16KB page-size alignment compatibility for Android 15+/16 devices (incl. OnePlus Ace 3)

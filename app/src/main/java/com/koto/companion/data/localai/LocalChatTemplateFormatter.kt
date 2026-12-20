@@ -15,7 +15,7 @@ object LocalChatTemplateFormatter {
         maxPromptChars: Int = 10_000
     ): String {
         // Trim oldest history pairs first while always preserving the latest user turn.
-        val trimmed = trimToCharBudget(messages, maxPromptChars)
+        val trimmed = trimMessages(messages, maxPromptChars)
         return when (templateFamily.lowercase()) {
             "llama3" -> formatLlama3(systemInstruction, trimmed)
             "deepseek" -> formatDeepSeek(systemInstruction, trimmed)
@@ -23,7 +23,7 @@ object LocalChatTemplateFormatter {
         }
     }
 
-    private fun trimToCharBudget(messages: List<PromptMessage>, maxChars: Int): List<PromptMessage> {
+    fun trimMessages(messages: List<PromptMessage>, maxChars: Int): List<PromptMessage> {
         if (messages.isEmpty()) return emptyList()
         val kept = ArrayDeque<PromptMessage>()
         var total = 0

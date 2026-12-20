@@ -102,7 +102,13 @@ class ToolExecutor(
                     val due = reminderMins?.let { System.currentTimeMillis() + it * 60_000L }
                     val id = db.taskDao().upsert(TaskEntity(title = title, dueAtMillis = due))
                     if (reminderMins != null && reminderMins > 0) {
-                        ReminderWorker.schedule(context, "Koto напоминает", title, reminderMins * 60L)
+                        ReminderWorker.schedule(
+                            context,
+                            "Koto напоминает",
+                            title,
+                            reminderMins * 60L,
+                            uniqueName = ReminderWorker.taskUniqueName(id)
+                        )
                     }
                     ToolExecutionResult(
                         success = true,
@@ -220,7 +226,7 @@ class ToolExecutor(
                     val events = calendarApps.getUpcomingEvents(intVal("limit") ?: 8)
                     if (events.isEmpty()) ToolExecutionResult(true, "Ближайших событий не найдено.")
                     else {
-                        val fmt = SimpleDateFormat("dd MMM HH:mm", Locale("ru"))
+                        val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.forLanguageTag("ru"))
                         val lines = events.joinToString("\n") { "• ${it.title} (${fmt.format(Date(it.startMillis))})" }
                         ToolExecutionResult(true, lines)
                     }
@@ -311,7 +317,13 @@ class ToolExecutor(
                     val id = db.taskDao().upsert(
                         TaskEntity(title = title, dueAtMillis = due, category = "Напоминание")
                     )
-                    ReminderWorker.schedule(context, "Koto напоминает", title, mins * 60L)
+                    ReminderWorker.schedule(
+                        context,
+                        "Koto напоминает",
+                        title,
+                        mins * 60L,
+                        uniqueName = ReminderWorker.taskUniqueName(id)
+                    )
                     ToolExecutionResult(
                         success = true,
                         message = "Напоминание «$title» поставлено на $mins мин.",
@@ -334,7 +346,13 @@ class ToolExecutor(
                         style = WidgetGlassStyle(tint = WidgetTint.SLATE_MIST)
                     )
                     val id = KotoWidgetManager.saveWidget(context, db, spec)
-                    ReminderWorker.schedule(context, "Таймер Koto", label, secs)
+                    ReminderWorker.schedule(
+                        context,
+                        "Таймер Koto",
+                        label,
+                        secs,
+                        uniqueName = ReminderWorker.widgetTimerUniqueName(id)
+                    )
                     ToolExecutionResult(
                         success = true,
                         message = "Таймер «$label» ($mins мин.) запущен и добавлен как виджет.",
@@ -373,7 +391,13 @@ class ToolExecutor(
                     val cat = str("category").ifEmpty { "Расписание" }
                     val due = System.currentTimeMillis() + inMins * 60_000L
                     val id = db.taskDao().upsert(TaskEntity(title = title, dueAtMillis = due, category = cat))
-                    ReminderWorker.schedule(context, "Пора: $title", "Запланированное дело Koto", inMins * 60L)
+                    ReminderWorker.schedule(
+                        context,
+                        "Пора: $title",
+                        "Запланированное дело Koto",
+                        inMins * 60L,
+                        uniqueName = ReminderWorker.taskUniqueName(id)
+                    )
                     ToolExecutionResult(
                         success = true,
                         message = "Задача «$title» запланирована через $inMins мин.",
@@ -449,7 +473,8 @@ class ToolExecutor(
                     val eng = localEngine?.state?.value
                     val hw = deviceProfiler?.snapshot()
                     val status = buildString {
-                        appendLine("Движок: ${if (hw?.capabilities?.hasLlamaCpp == true) "llama.cpp (b4900)" else "нативный модуль не собран"}")
+                        val tag = hw?.capabilities?.llamaTag?.ifBlank { "b5401" } ?: "b5401"
+                        appendLine("Движок: ${if (hw?.capabilities?.hasLlamaCpp == true) "llama.cpp ($tag)" else "нативный модуль не собран"}")
                         if (eng != null) {
                             appendLine("Модель: ${eng.loadedModelName.ifBlank { "не загружена" }}")
                             appendLine("Статус: ${eng.statusNote}")

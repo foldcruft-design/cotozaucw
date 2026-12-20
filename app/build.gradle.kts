@@ -113,7 +113,7 @@ android {
     }
 
     lint {
-        abortOnError = false
+        abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = true
         disable += setOf("ObsoleteLintCustomCheck", "GradleDependency")

@@ -23,19 +23,19 @@ enum class PerformanceProfile(
 ) {
     ECO(
         label = "Экономичный",
-        description = "Меньше нагрева и расхода батареи, KV Q8_0, 2–4 потока.",
+        description = "Меньше нагрева и расхода батареи, KV F16, 2–4 потока.",
         defaultCtxCap = 2048,
         threadRatio = 0.35f,
-        kvCacheType = "q8_0",
+        kvCacheType = "f16",
         useVulkanIfAvailable = false,
         ramReserveFraction = 0.38f
     ),
     BALANCED(
         label = "Сбалансированный",
-        description = "Оптимум скорости и памяти для повседневной работы, до 4K контекста.",
+        description = "Оптимум скорости и памяти для повседневной работы, KV F16, до 4K контекста.",
         defaultCtxCap = 4096,
         threadRatio = 0.55f,
-        kvCacheType = "q8_0",
+        kvCacheType = "f16",
         useVulkanIfAvailable = false,
         ramReserveFraction = 0.30f
     ),

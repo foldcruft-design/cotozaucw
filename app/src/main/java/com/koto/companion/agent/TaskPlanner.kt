@@ -24,7 +24,9 @@ import java.util.UUID
 class TaskPlanner(
     private val aiClient: AiProviderClient,
     private val settingsStore: SettingsStore,
-    private val vault: KeystoreVault
+    private val vault: KeystoreVault,
+    private val localEngine: com.koto.companion.data.localai.LocalInferenceEngine? = null,
+    private val deviceProfiler: com.koto.companion.data.localai.DeviceProfiler? = null
 ) {
 
     suspend fun plan(goal: String, context: AgentContextSnapshot): List<PlannedToolStep> {
@@ -32,18 +34,21 @@ class TaskPlanner(
         if (localSteps.isNotEmpty()) return localSteps
 
         val localSettings = settingsStore.localAiSettingsFlow.first()
-        if (localSettings.routerMode == com.koto.companion.data.localai.RouterMode.OFFLINE || !localSettings.allowCloudFallback) {
-            return emptyList()
-        }
-
         val provider = settingsStore.activeProviderFlow.first()
         val apiKey = vault.getApiKey(provider)
-        if (apiKey.isBlank()) {
-            return emptyList()
-        }
+        val candidates = localEngine?.getCandidates().orEmpty()
+        val safeBudget = deviceProfiler?.snapshot(localSettings.performanceProfile)?.safeModelBudgetMb ?: 0L
 
-        val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
-        val model = settingsStore.observeProviderModel(provider).first()
+        val route = com.koto.companion.data.localai.SmartModelRouter.selectRoute(
+            prompt = goal,
+            mode = localSettings.routerMode,
+            downloadedModels = candidates,
+            selectedManualModelId = localSettings.selectedLocalModelId,
+            safeRamBudgetMb = safeBudget,
+            allowCloudFallback = localSettings.allowCloudFallback,
+            hasCloudKey = apiKey.isNotBlank(),
+            isNetworkConnected = localSettings.routerMode != com.koto.companion.data.localai.RouterMode.OFFLINE
+        )
 
         val systemPrompt = """
             Ты — планировщик задач Koto (в стиле Google Antigravity).
@@ -65,16 +70,37 @@ class TaskPlanner(
         }
 
         val sb = StringBuilder()
-        aiClient.streamChat(
-            provider = provider,
-            apiKey = apiKey,
-            baseUrl = baseUrl,
-            model = model,
-            systemInstruction = systemPrompt,
-            messages = listOf(PromptMessage(role = "user", text = userPrompt)),
-            params = GenerationParams(temperature = 0.1f, maxTokens = 800, topP = 0.9f)
-        ).collect { ev ->
-            if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+        when (route) {
+            is com.koto.companion.data.localai.RoutingDecision.UseLocal -> {
+                val engine = localEngine ?: return emptyList()
+                engine.streamLocalChat(
+                    modelId = route.modelId,
+                    systemInstruction = systemPrompt,
+                    messages = listOf(PromptMessage(role = "user", text = userPrompt)),
+                    params = GenerationParams(temperature = 0.1f, maxTokens = 512, topP = 0.9f)
+                ).collect { ev ->
+                    if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+                }
+            }
+            is com.koto.companion.data.localai.RoutingDecision.UseCloud -> {
+                if (localSettings.routerMode == com.koto.companion.data.localai.RouterMode.OFFLINE || !localSettings.allowCloudFallback) {
+                    return emptyList()
+                }
+                val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
+                val model = settingsStore.observeProviderModel(provider).first()
+                aiClient.streamChat(
+                    provider = provider,
+                    apiKey = apiKey,
+                    baseUrl = baseUrl,
+                    model = model,
+                    systemInstruction = systemPrompt,
+                    messages = listOf(PromptMessage(role = "user", text = userPrompt)),
+                    params = GenerationParams(temperature = 0.1f, maxTokens = 800, topP = 0.9f)
+                ).collect { ev ->
+                    if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+                }
+            }
+            is com.koto.companion.data.localai.RoutingDecision.Unavailable -> return emptyList()
         }
 
         return TaskPlanParser.parse(sb.toString())

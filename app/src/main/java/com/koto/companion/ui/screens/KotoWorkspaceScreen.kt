@@ -453,7 +453,7 @@ fun KotoWorkspaceScreen(
                         }
                     }
                     items(snapshots, key = { it.id }) { snap ->
-                        val fmt = SimpleDateFormat("dd.MM HH:mm", Locale("ru"))
+                        val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.forLanguageTag("ru"))
                         KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

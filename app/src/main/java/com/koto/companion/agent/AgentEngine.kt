@@ -1,8 +1,11 @@
 package com.koto.companion.agent
 
+import com.koto.companion.data.local.AgentOperationEntity
+import com.koto.companion.data.local.KotoDatabase
 import com.koto.companion.domain.model.AgentExecutionSnapshot
 import com.koto.companion.domain.model.AgentStepState
 import com.koto.companion.domain.model.AgentStepStatus
+import com.koto.companion.domain.model.PlannedToolStep
 import com.koto.companion.domain.model.UndoRecord
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -18,9 +21,41 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 
 /**
+ * Pure-JVM testable idempotency key builder for agent step execution.
+ */
+object AgentOperationKeys {
+    fun buildOpId(runId: String, stepIndex: Int, step: PlannedToolStep): String {
+        val raw = "$runId:$stepIndex:${step.toolName}:${step.argumentsJson.hashCode()}"
+        return raw.replace(Regex("[^A-Za-z0-9:_-]"), "_")
+    }
+
+    /**
+     * Resolves simple placeholders (e.g. `{{prev_output}}`, `{{prev_id}}`) in step arguments
+     * so sequential multi-step plans pass outputs cleanly from earlier verified steps.
+     */
+    fun substitutePreviousOutputs(
+        argumentsJson: String,
+        previousOutput: String,
+        previousCreatedId: String?
+    ): String {
+        var result = argumentsJson
+        if (result.contains("{{prev_output}}")) {
+            val escaped = previousOutput.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+            result = result.replace("{{prev_output}}", escaped)
+        }
+        if (result.contains("{{prev_id}}") && !previousCreatedId.isNullOrBlank()) {
+            result = result.replace("{{prev_id}}", previousCreatedId)
+        }
+        return result
+    }
+}
+
+/**
  * Antigravity-inspired autonomous AgentEngine.
  * Pipeline: Intent -> ContextManager -> TaskPlanner -> PermissionManager
- *           -> Confirmation (for risky ops) -> ToolExecutor -> TaskVerifier -> TaskHistory.
+ *           -> Confirmation (for risky ops) -> Idempotency ledger check
+ *           -> ToolExecutor -> TaskVerifier -> TaskHistory.
+ * Stops dependent subsequent steps immediately on failure so partial errors never cascade.
  */
 class AgentEngine(
     private val contextManager: ContextManager,
@@ -29,7 +64,8 @@ class AgentEngine(
     private val executor: ToolExecutor,
     private val verifier: TaskVerifier,
     val taskHistory: TaskHistory,
-    val checkpointManager: CheckpointManager? = null
+    val checkpointManager: CheckpointManager? = null,
+    private val db: KotoDatabase? = null
 ) {
     companion object {
         const val MAX_STEPS = 12
@@ -98,7 +134,7 @@ class AgentEngine(
     private suspend fun executeSteps(
         runId: String,
         goal: String,
-        planned: List<com.koto.companion.domain.model.PlannedToolStep>,
+        planned: List<PlannedToolStep>,
         startIndex: Int,
         ctx: AgentContextSnapshot
     ) {
@@ -117,11 +153,28 @@ class AgentEngine(
         )
 
         var lastUndo: UndoRecord? = null
+        var lastOutputMessage = ""
+        var lastCreatedId: String? = null
         var failed = false
         val errorLog = StringBuilder()
 
         for (i in startIndex until states.size) {
             val st = states[i]
+            val opId = AgentOperationKeys.buildOpId(runId, i, st.step)
+
+            // Idempotency check: never repeat an already completed operation when resuming
+            val priorOp = db?.agentOperationDao()?.getById(opId)
+            if (priorOp != null && priorOp.status == "COMPLETED") {
+                states[i] = st.copy(
+                    status = AgentStepStatus.VERIFIED,
+                    outputMessage = priorOp.resultSummary.ifBlank { "Уже выполнено (пропущено при повторе)" }
+                )
+                lastOutputMessage = priorOp.resultSummary
+                lastCreatedId = priorOp.createdId
+                _snapshot.value = _snapshot.value.copy(steps = states.toList())
+                continue
+            }
+
             checkpointManager?.save(
                 runId = runId,
                 goal = goal,
@@ -137,9 +190,19 @@ class AgentEngine(
             if (permError != null) {
                 states[i] = st.copy(status = AgentStepStatus.FAILED, outputMessage = permError)
                 errorLog.appendLine("[$i] permission: $permError")
+                db?.agentOperationDao()?.upsert(
+                    AgentOperationEntity(opId, runId, st.step.toolName, "FAILED", permError)
+                )
                 failed = true
+                // Stop dependent subsequent steps
+                for (j in (i + 1) until states.size) {
+                    states[j] = states[j].copy(
+                        status = AgentStepStatus.CANCELLED,
+                        outputMessage = "Остановлено из-за ошибки шага ${i + 1}"
+                    )
+                }
                 _snapshot.value = _snapshot.value.copy(steps = states.toList(), statusLabel = permError)
-                continue
+                break
             }
 
             if (st.step.requiresConfirmation) {
@@ -156,7 +219,17 @@ class AgentEngine(
                 _snapshot.value = _snapshot.value.copy(pendingStepConfirmation = null)
                 if (!allowed) {
                     states[i] = st.copy(status = AgentStepStatus.CANCELLED, outputMessage = "Отменено пользователем")
-                    continue
+                    db?.agentOperationDao()?.upsert(
+                        AgentOperationEntity(opId, runId, st.step.toolName, "CANCELLED", "Отменено пользователем")
+                    )
+                    for (j in (i + 1) until states.size) {
+                        states[j] = states[j].copy(
+                            status = AgentStepStatus.CANCELLED,
+                            outputMessage = "Пропущено после отмены шага ${i + 1}"
+                        )
+                    }
+                    _snapshot.value = _snapshot.value.copy(steps = states.toList())
+                    break
                 }
             }
 
@@ -167,12 +240,20 @@ class AgentEngine(
                 statusLabel = st.step.title
             )
 
+            val resolvedArgs = AgentOperationKeys.substitutePreviousOutputs(
+                argumentsJson = st.step.argumentsJson,
+                previousOutput = lastOutputMessage,
+                previousCreatedId = lastCreatedId
+            )
+
             var succeeded = false
             var lastMessage = ""
+            var stepCreatedId: String? = null
             for (attempt in 0..MAX_RETRIES_PER_STEP) {
-                val exec = executor.execute(st.step.toolName, st.step.argumentsJson, ctx.safTreeUri)
+                val exec = executor.execute(st.step.toolName, resolvedArgs, ctx.safTreeUri)
                 val verified = verifier.verify(st.step.toolName, exec.message, exec.createdId, ctx.safTreeUri)
                 lastMessage = exec.message.ifBlank { verified.note }
+                stepCreatedId = exec.createdId
                 if (exec.success && verified.verified) {
                     if (exec.undo != null) lastUndo = exec.undo
                     succeeded = true
@@ -184,11 +265,28 @@ class AgentEngine(
             }
 
             if (succeeded) {
+                lastOutputMessage = lastMessage
+                lastCreatedId = stepCreatedId
                 states[i] = st.copy(status = AgentStepStatus.VERIFIED, outputMessage = lastMessage)
+                db?.agentOperationDao()?.upsert(
+                    AgentOperationEntity(opId, runId, st.step.toolName, "COMPLETED", lastMessage, stepCreatedId)
+                )
             } else {
                 failed = true
                 errorLog.appendLine("[$i] failed: $lastMessage")
                 states[i] = st.copy(status = AgentStepStatus.FAILED, outputMessage = lastMessage)
+                db?.agentOperationDao()?.upsert(
+                    AgentOperationEntity(opId, runId, st.step.toolName, "FAILED", lastMessage, stepCreatedId)
+                )
+                // Stop dependent subsequent steps cleanly
+                for (j in (i + 1) until states.size) {
+                    states[j] = states[j].copy(
+                        status = AgentStepStatus.CANCELLED,
+                        outputMessage = "Остановлено из-за сбоя шага ${i + 1}"
+                    )
+                }
+                _snapshot.value = _snapshot.value.copy(steps = states.toList())
+                break
             }
             _snapshot.value = _snapshot.value.copy(steps = states.toList())
         }
@@ -206,7 +304,7 @@ class AgentEngine(
         checkpointManager?.save(
             runId = runId,
             goal = goal,
-            currentStepIndex = states.size,
+            currentStepIndex = if (failed) states.indexOfFirst { it.status == AgentStepStatus.FAILED }.coerceAtLeast(0) else states.size,
             steps = planned,
             summarySoFar = doneSummary,
             workspaceUri = ctx.safTreeUri.orEmpty(),
@@ -226,9 +324,9 @@ class AgentEngine(
         _snapshot.value = _snapshot.value.copy(
             isRunning = false,
             progress = 1f,
-            statusLabel = if (failed) "Завершено с замечаниями" else "Выполнено",
+            statusLabel = if (failed) "Остановлено из-за ошибки" else "Выполнено",
             summary = doneSummary,
-            error = if (failed) "Часть шагов не выполнена" else null
+            error = if (failed) "Выполнение прервано на шаге с ошибкой" else null
         )
     }
 

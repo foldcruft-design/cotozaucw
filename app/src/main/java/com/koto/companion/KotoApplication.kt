@@ -72,7 +72,7 @@ class KotoApplication : Application() {
 
         agentEngine = AgentEngine(
             contextManager = ContextManager(database, settingsStore),
-            planner = TaskPlanner(aiClient, settingsStore, keystoreVault),
+            planner = TaskPlanner(aiClient, settingsStore, keystoreVault, localInferenceEngine, deviceProfiler),
             permissionManager = permissionManager,
             executor = ToolExecutor(
                 context = this,
@@ -86,7 +86,8 @@ class KotoApplication : Application() {
             ),
             verifier = TaskVerifier(database, safManager),
             taskHistory = TaskHistory(database, safManager),
-            checkpointManager = checkpointManager
+            checkpointManager = checkpointManager,
+            db = database
         )
 
         ReminderWorker.ensureChannel(this)

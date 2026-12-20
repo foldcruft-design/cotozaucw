@@ -33,7 +33,11 @@ data class NativeLoadResult(
     val nThreads: Int = 0,
     val gpuLayers: Int = 0,
     val kvType: String = "f16",
-    val error: String? = null
+    val archName: String = "",
+    val hasChatTemplate: Boolean = false,
+    val errorCode: String? = null,
+    val error: String? = null,
+    val nativeLog: String? = null
 )
 
 data class NativeGenerateResult(
@@ -43,7 +47,9 @@ data class NativeGenerateResult(
     val generatedTokens: Int = 0,
     val prefillTokPerSec: Double = 0.0,
     val decodeTokPerSec: Double = 0.0,
-    val error: String? = null
+    val errorCode: String? = null,
+    val error: String? = null,
+    val nativeLog: String? = null
 )
 
 data class NativeBenchmarkResult(
@@ -63,7 +69,7 @@ interface LlamaTokenCallback {
 }
 
 /**
- * Thin JNI wrapper around libkoto_llama.so (llama.cpp).
+ * Thin JNI wrapper around libkoto_llama.so (llama.cpp b5401+).
  * Gracefully reports missing native binaries in JVM tests or non-ARM64 environments
  * without ever simulating or faking inference results.
  */
@@ -125,6 +131,7 @@ object LlamaBridge {
         if (!isLibraryLoaded) {
             return NativeLoadResult(
                 ok = false,
+                errorCode = "NO_LIBRARY",
                 error = "Нативная библиотека llama.cpp недоступна (${libraryLoadError ?: "arm64-v8a required"})."
             )
         }
@@ -139,10 +146,14 @@ object LlamaBridge {
                 nThreads = obj["nThreads"]?.jsonPrimitive?.intOrNull ?: nThreads,
                 gpuLayers = obj["gpuLayers"]?.jsonPrimitive?.intOrNull ?: 0,
                 kvType = obj["kvType"]?.jsonPrimitive?.content ?: kvCacheType,
-                error = obj["error"]?.jsonPrimitive?.content
+                archName = obj["archName"]?.jsonPrimitive?.content.orEmpty(),
+                hasChatTemplate = obj["hasChatTemplate"]?.jsonPrimitive?.booleanOrNull ?: false,
+                errorCode = obj["errorCode"]?.jsonPrimitive?.content,
+                error = obj["error"]?.jsonPrimitive?.content,
+                nativeLog = obj["nativeLog"]?.jsonPrimitive?.content
             )
         }.getOrElse {
-            NativeLoadResult(ok = false, error = "Ошибка ответа JNI: ${it.message}")
+            NativeLoadResult(ok = false, errorCode = "JNI_PARSE", error = "Ошибка ответа JNI: ${it.message}")
         }
     }
 
@@ -161,6 +172,15 @@ object LlamaBridge {
     fun isModelLoaded(): Boolean =
         isLibraryLoaded && runCatching { nativeIsModelLoaded() }.getOrDefault(false)
 
+    fun formatChatTemplate(
+        roles: Array<String>,
+        contents: Array<String>,
+        addAssistant: Boolean = true
+    ): String? {
+        if (!isLibraryLoaded || roles.isEmpty() || roles.size != contents.size) return null
+        return runCatching { nativeFormatChatTemplate(roles, contents, addAssistant) }.getOrNull()
+    }
+
     fun generateStream(
         prompt: String,
         maxTokens: Int,
@@ -172,7 +192,7 @@ object LlamaBridge {
         callback: LlamaTokenCallback
     ): NativeGenerateResult {
         if (!isLibraryLoaded) {
-            return NativeGenerateResult(ok = false, error = "Нативный движок llama.cpp недоступен")
+            return NativeGenerateResult(ok = false, errorCode = "NO_LIBRARY", error = "Нативный движок llama.cpp недоступен")
         }
         val raw = nativeGenerateStream(prompt, maxTokens, temperature, topP, topK, minP, seed, callback)
         return runCatching {
@@ -184,10 +204,12 @@ object LlamaBridge {
                 generatedTokens = obj["generatedTokens"]?.jsonPrimitive?.intOrNull ?: 0,
                 prefillTokPerSec = obj["prefillTokPerSec"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
                 decodeTokPerSec = obj["decodeTokPerSec"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
-                error = obj["error"]?.jsonPrimitive?.content
+                errorCode = obj["errorCode"]?.jsonPrimitive?.content,
+                error = obj["error"]?.jsonPrimitive?.content,
+                nativeLog = obj["nativeLog"]?.jsonPrimitive?.content
             )
         }.getOrElse {
-            NativeGenerateResult(ok = false, error = "Ошибка генерации JNI: ${it.message}")
+            NativeGenerateResult(ok = false, errorCode = "JNI_PARSE", error = "Ошибка генерации JNI: ${it.message}")
         }
     }
 
@@ -229,6 +251,11 @@ object LlamaBridge {
     private external fun nativeStop()
     private external fun nativeClearKvCache()
     private external fun nativeIsModelLoaded(): Boolean
+    private external fun nativeFormatChatTemplate(
+        roles: Array<String>,
+        contents: Array<String>,
+        addAssistant: Boolean
+    ): String?
     private external fun nativeGenerateStream(
         prompt: String,
         maxTokens: Int,

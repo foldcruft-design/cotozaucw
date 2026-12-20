@@ -11,6 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -42,6 +43,9 @@ class ReminderWorker(
         const val KEY_TITLE = "reminder_title"
         const val KEY_BODY = "reminder_body"
 
+        fun taskUniqueName(taskId: Long): String = "koto_task_reminder_$taskId"
+        fun widgetTimerUniqueName(widgetId: Long): String = "koto_widget_timer_$widgetId"
+
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -56,7 +60,13 @@ class ReminderWorker(
             }
         }
 
-        fun schedule(context: Context, title: String, body: String, delaySeconds: Long) {
+        fun schedule(
+            context: Context,
+            title: String,
+            body: String,
+            delaySeconds: Long,
+            uniqueName: String? = null
+        ) {
             ensureChannel(context)
             val data = Data.Builder()
                 .putString(KEY_TITLE, title)
@@ -66,8 +76,29 @@ class ReminderWorker(
                 .setInitialDelay(delaySeconds.coerceAtLeast(1L), TimeUnit.SECONDS)
                 .setInputData(data)
                 .addTag("koto_reminder")
+                .apply { if (!uniqueName.isNullOrBlank()) addTag(uniqueName) }
                 .build()
-            WorkManager.getInstance(context).enqueue(req)
+            val wm = WorkManager.getInstance(context)
+            if (!uniqueName.isNullOrBlank()) {
+                wm.enqueueUniqueWork(uniqueName, ExistingWorkPolicy.REPLACE, req)
+            } else {
+                wm.enqueue(req)
+            }
+        }
+
+        fun cancelByName(context: Context, uniqueName: String) {
+            if (uniqueName.isBlank()) return
+            runCatching {
+                WorkManager.getInstance(context).cancelUniqueWork(uniqueName)
+            }
+        }
+
+        fun cancelTaskReminder(context: Context, taskId: Long) {
+            if (taskId > 0L) cancelByName(context, taskUniqueName(taskId))
+        }
+
+        fun cancelWidgetTimer(context: Context, widgetId: Long) {
+            if (widgetId > 0L) cancelByName(context, widgetTimerUniqueName(widgetId))
         }
 
         private fun showNotification(context: Context, title: String, body: String) {

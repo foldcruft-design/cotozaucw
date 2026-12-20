@@ -14,7 +14,9 @@ import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
+import android.appwidget.AppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
@@ -23,6 +25,9 @@ import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -62,14 +67,19 @@ class KotoGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val db = KotoDatabase.getInstance(context)
-        val widgets = KotoWidgetManager.getAll(db)
-        val activeWidget = widgets.firstOrNull()
+        val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }
+            .getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
+        val activeWidget = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            KotoWidgetManager.resolveWidgetForAppWidget(db, appWidgetId)
+        } else {
+            null
+        }
         val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
         provideContent {
             if (activeWidget == null) {
-                EmptyGlassWidget(context, systemDark)
+                EmptyGlassWidget(context, systemDark, appWidgetId)
             } else {
                 KotoGlassWidgetBody(context, activeWidget, systemDark)
             }
@@ -79,6 +89,43 @@ class KotoGlanceWidget : GlanceAppWidget() {
 
 class KotoGlanceWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = KotoGlanceWidget()
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == KotoWidgetManager.ACTION_WIDGET_PINNED) {
+            val appWidgetId = intent.getIntExtra(
+                AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
+            val widgetId = intent.getLongExtra(KotoWidgetManager.EXTRA_PIN_WIDGET_ID, -1L)
+            if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && widgetId > 0L) {
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val db = KotoDatabase.getInstance(context)
+                        KotoWidgetManager.bindAppWidget(context, db, appWidgetId, widgetId)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db = KotoDatabase.getInstance(context)
+                appWidgetIds.forEach { appWidgetId ->
+                    KotoWidgetManager.unbindAppWidget(db, appWidgetId)
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
 }
 
 class KotoWidgetActionCallback : ActionCallback {
@@ -104,10 +151,13 @@ class KotoWidgetActionCallback : ActionCallback {
 }
 
 @Composable
-private fun EmptyGlassWidget(context: Context, systemDark: Boolean) {
+private fun EmptyGlassWidget(context: Context, systemDark: Boolean, appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID) {
     val palette = KotoGlassTokens.resolve(WidgetGlassStyle(), systemDark)
     val openIntent = Intent(context, MainActivity::class.java).apply {
         putExtra(EXTRA_OPEN_WIDGETS, true)
+        if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            putExtra(EXTRA_CONFIGURE_APPWIDGET_ID, appWidgetId)
+        }
     }
     Box(
         modifier = GlanceModifier
@@ -422,7 +472,7 @@ private fun ScheduleContent(spec: WidgetSpec, palette: KotoGlassPalette, isCompa
 private fun CalendarContent(spec: WidgetSpec, palette: KotoGlassPalette, isCompact: Boolean) {
     val cal = Calendar.getInstance()
     val today = cal.get(Calendar.DAY_OF_MONTH)
-    val dayFmt = SimpleDateFormat("EE", Locale("ru"))
+    val dayFmt = SimpleDateFormat("EE", Locale.forLanguageTag("ru"))
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         for (offset in -2..2) {
             val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offset) }
@@ -760,3 +810,4 @@ private fun GlassActionButton(
 }
 
 const val EXTRA_OPEN_WIDGETS = "extra_open_widgets"
+const val EXTRA_CONFIGURE_APPWIDGET_ID = "extra_configure_appwidget_id"

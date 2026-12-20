@@ -8,6 +8,7 @@ import com.koto.companion.domain.model.ChatAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
 
 data class SafFileItem(
     val uriString: String,
@@ -18,13 +19,49 @@ data class SafFileItem(
     val lastModified: Long
 )
 
+data class VerifiedCopyStats(
+    val bytesCopied: Long,
+    val sha256: String
+)
+
+/**
+ * Pure-JVM testable SAF integrity helpers.
+ */
+object SafIntegrityVerifier {
+    fun matches(sourceBytes: Long, sourceSha256: String, destBytes: Long, destSha256: String): Boolean {
+        return sourceBytes >= 0L &&
+            sourceBytes == destBytes &&
+            sourceSha256.isNotBlank() &&
+            sourceSha256.equals(destSha256, ignoreCase = true)
+    }
+
+    fun isPermissionStillGranted(treeUriString: String?, grantedUris: Set<String>): Boolean {
+        if (treeUriString.isNullOrBlank()) return false
+        return treeUriString in grantedUris
+    }
+}
+
 /**
  * Real Android Storage Access Framework (SAF) helper.
  * Operates strictly within directories explicitly granted by the user.
+ * All copy/move operations verify exact byte counts and SHA-256 checksums before
+ * reporting success or removing source files.
  */
 class SafFileManager(private val context: Context) {
 
+    fun hasPersistedPermission(treeUriString: String?): Boolean {
+        if (treeUriString.isNullOrBlank()) return false
+        val granted = runCatching {
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission }
+                .map { it.uri.toString() }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return SafIntegrityVerifier.isPermissionStillGranted(treeUriString, granted)
+    }
+
     suspend fun listDirectory(treeUriString: String): List<SafFileItem> = withContext(Dispatchers.IO) {
+        if (!hasPersistedPermission(treeUriString)) return@withContext emptyList()
         val uri = Uri.parse(treeUriString)
         val root = DocumentFile.fromTreeUri(context, uri) ?: return@withContext emptyList()
         root.listFiles().mapNotNull { doc ->
@@ -70,6 +107,9 @@ class SafFileManager(private val context: Context) {
     }
 
     suspend fun createFolder(treeUriString: String, folderName: String): Result<SafFileItem> = withContext(Dispatchers.IO) {
+        if (!hasPersistedPermission(treeUriString)) {
+            return@withContext Result.failure(IllegalStateException("Доступ к SAF-папке утрачен. Подключите папку заново."))
+        }
         val cleanName = folderName.trim()
         if (cleanName.isEmpty()) return@withContext Result.failure(IllegalArgumentException("Введите название папки"))
         val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString))
@@ -104,15 +144,25 @@ class SafFileManager(private val context: Context) {
         else Result.failure(IllegalStateException("Не удалось удалить файл"))
     }
 
+    /**
+     * Copies a file into [folderName] inside [targetFolderTreeUri], verifying exact byte count
+     * and SHA-256 hash of both source and written copy. Cleans up partial copy on any error.
+     */
     suspend fun copyFileToFolder(
         sourceUriString: String,
         targetFolderTreeUri: String,
         folderName: String
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!hasPersistedPermission(targetFolderTreeUri)) {
+            return@withContext Result.failure(IllegalStateException("Разрешение на SAF-папку утрачено."))
+        }
         val root = DocumentFile.fromTreeUri(context, Uri.parse(targetFolderTreeUri))
             ?: return@withContext Result.failure(IllegalStateException("Целевая папка недоступна"))
         val source = DocumentFile.fromSingleUri(context, Uri.parse(sourceUriString))
             ?: return@withContext Result.failure(IllegalStateException("Исходный файл не найден"))
+        if (!source.exists() || source.isDirectory) {
+            return@withContext Result.failure(IllegalStateException("Исходный файл недоступен для копирования"))
+        }
         val targetDir = root.findFile(folderName)?.takeIf { it.isDirectory }
             ?: root.createDirectory(folderName)
             ?: return@withContext Result.failure(IllegalStateException("Не удалось создать папку назначения"))
@@ -123,15 +173,58 @@ class SafFileManager(private val context: Context) {
             ?: return@withContext Result.failure(IllegalStateException("Не удалось создать копию"))
 
         runCatching {
-            context.contentResolver.openInputStream(source.uri)?.use { input ->
-                context.contentResolver.openOutputStream(dest.uri)?.use { output ->
-                    input.copyTo(output)
+            val srcMd = MessageDigest.getInstance("SHA-256")
+            var srcBytes = 0L
+
+            val input = context.contentResolver.openInputStream(source.uri)
+                ?: throw IllegalStateException("Не удалось открыть поток чтения исходного файла")
+            val output = context.contentResolver.openOutputStream(dest.uri, "wt")
+                ?: context.contentResolver.openOutputStream(dest.uri)
+                ?: run {
+                    input.close()
+                    throw IllegalStateException("Не удалось открыть поток записи копии")
+                }
+
+            input.use { ins ->
+                output.use { outs ->
+                    val buf = ByteArray(64 * 1024)
+                    var read: Int
+                    while (ins.read(buf).also { read = it } != -1) {
+                        srcMd.update(buf, 0, read)
+                        outs.write(buf, 0, read)
+                        srcBytes += read
+                    }
+                    outs.flush()
                 }
             }
+            val srcSha = srcMd.digest().joinToString("") { "%02x".format(it) }
+
+            // Re-read destination stream to verify actual persisted integrity
+            val dstMd = MessageDigest.getInstance("SHA-256")
+            var dstBytes = 0L
+            context.contentResolver.openInputStream(dest.uri)?.use { checkIn ->
+                val buf = ByteArray(64 * 1024)
+                var read: Int
+                while (checkIn.read(buf).also { read = it } != -1) {
+                    dstMd.update(buf, 0, read)
+                    dstBytes += read
+                }
+            } ?: throw IllegalStateException("Не удалось проверить целостность созданной копии")
+            val dstSha = dstMd.digest().joinToString("") { "%02x".format(it) }
+
+            if (!SafIntegrityVerifier.matches(srcBytes, srcSha, dstBytes, dstSha)) {
+                throw IllegalStateException("Проверка целостности копии не пройдена ($dstBytes из $srcBytes байт)")
+            }
             true
+        }.onFailure {
+            runCatching { dest.delete() }
         }
     }
 
+    /**
+     * Moves a file safely: copies + verifies SHA-256 + byte count FIRST,
+     * and deletes the original ONLY after verification passes.
+     */
     suspend fun moveFileToFolder(
         sourceUriString: String,
         targetFolderTreeUri: String,
@@ -174,6 +267,9 @@ class SafFileManager(private val context: Context) {
         fileName: String,
         content: String
     ): Result<SafFileItem> = withContext(Dispatchers.IO) {
+        if (!hasPersistedPermission(treeUriString)) {
+            return@withContext Result.failure(IllegalStateException("Доступ к SAF-папке утрачен."))
+        }
         val clean = fileName.trim().ifEmpty { "note_${System.currentTimeMillis()}.txt" }
         val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString))
             ?: return@withContext Result.failure(IllegalStateException("SAF-папка недоступна"))
@@ -185,18 +281,25 @@ class SafFileManager(private val context: Context) {
         }
         val created = root.createFile(mime, clean)
             ?: return@withContext Result.failure(IllegalStateException("Не удалось создать файл «$clean»"))
+        val bytes = content.toByteArray(Charsets.UTF_8)
         runCatching {
-            context.contentResolver.openOutputStream(created.uri)?.use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
+            context.contentResolver.openOutputStream(created.uri, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: context.contentResolver.openOutputStream(created.uri)?.use { out ->
+                out.write(bytes)
+                out.flush()
             } ?: throw IllegalStateException("Поток записи недоступен")
             SafFileItem(
                 uriString = created.uri.toString(),
                 name = created.name ?: clean,
                 isDirectory = false,
-                sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                sizeBytes = bytes.size.toLong(),
                 mimeType = mime,
                 lastModified = created.lastModified()
             )
+        }.onFailure {
+            runCatching { created.delete() }
         }
     }
 
@@ -217,7 +320,7 @@ class SafFileManager(private val context: Context) {
             } else {
                 context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
                     val text = reader.readText()
-                    if (text.length > maxChars) text.take(maxChars) + "\n… (показаны первые $maxChars символов)"
+                    if (text.length > maxChars) text.take(maxChars) + "\n… (показаны первые $maxChars символов — файл обрезан только для предпросмотра)"
                     else text
                 } ?: throw IllegalStateException("Файл пуст или недоступен")
             }
@@ -225,9 +328,13 @@ class SafFileManager(private val context: Context) {
     }
 
     suspend fun sortFilesByType(treeUriString: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!hasPersistedPermission(treeUriString)) {
+            return@withContext Result.failure(IllegalStateException("Доступ к SAF-папке утрачен."))
+        }
         val items = listDirectory(treeUriString).filter { !it.isDirectory }
         if (items.isEmpty()) return@withContext Result.success("Нет файлов для сортировки.")
         var movedCount = 0
+        var failedCount = 0
         items.forEach { item ->
             val lower = item.name.lowercase()
             val folder = when {
@@ -240,8 +347,15 @@ class SafFileManager(private val context: Context) {
             }
             if (moveFileToFolder(item.uriString, treeUriString, folder).isSuccess) {
                 movedCount++
+            } else {
+                failedCount++
             }
         }
-        Result.success("Отсортировано файлов: $movedCount из ${items.size}.")
+        val summary = if (failedCount == 0) {
+            "Отсортировано файлов: $movedCount из ${items.size} (целостность проверена)."
+        } else {
+            "Перемещено: $movedCount из ${items.size}, пропущено/ошибок: $failedCount (исходники сохранены)."
+        }
+        Result.success(summary)
     }
 }

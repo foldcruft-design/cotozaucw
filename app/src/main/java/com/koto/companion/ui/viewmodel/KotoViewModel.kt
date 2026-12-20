@@ -588,9 +588,15 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         if (title.isBlank()) return
         viewModelScope.launch {
             val due = reminderMinutes?.let { System.currentTimeMillis() + it * 60_000L }
-            repo.upsertTask(TaskEntity(title = title.trim(), dueAtMillis = due))
+            val savedId = repo.upsertTask(TaskEntity(title = title.trim(), dueAtMillis = due))
             if (reminderMinutes != null && reminderMinutes > 0) {
-                ReminderWorker.schedule(getApplication(), "Koto напоминает", title.trim(), reminderMinutes * 60L)
+                ReminderWorker.schedule(
+                    getApplication(),
+                    "Koto напоминает",
+                    title.trim(),
+                    reminderMinutes * 60L,
+                    uniqueName = ReminderWorker.taskUniqueName(savedId)
+                )
             }
             _statusBanner.value = if (reminderMinutes != null) "Задача и таймер созданы" else "Задача добавлена"
         }
@@ -602,11 +608,20 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTask(task: TaskEntity) {
-        viewModelScope.launch { repo.updateTask(task.copy(isDone = !task.isDone)) }
+        viewModelScope.launch {
+            val nextDone = !task.isDone
+            repo.updateTask(task.copy(isDone = nextDone))
+            if (nextDone) {
+                ReminderWorker.cancelTaskReminder(getApplication(), task.id)
+            }
+        }
     }
 
     fun deleteTask(task: TaskEntity) {
-        viewModelScope.launch { repo.deleteTask(task) }
+        viewModelScope.launch {
+            ReminderWorker.cancelTaskReminder(getApplication(), task.id)
+            repo.deleteTask(task)
+        }
     }
 
     fun addMemory(category: MemoryCategory, key: String, value: String, enabledForAi: Boolean) {
@@ -815,8 +830,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pinKotoWidgetToHomeScreen() {
-        val ok = KotoWidgetManager.requestPinToHomeScreen(getApplication())
+    fun pinKotoWidgetToHomeScreen(widgetId: Long? = null) {
+        val ok = KotoWidgetManager.requestPinToHomeScreen(getApplication(), widgetId)
         _statusBanner.value = if (ok) {
             "Подтвердите размещение виджета Koto Glass на рабочем столе"
         } else {
@@ -826,37 +841,74 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun generateWidgetWithAi(prompt: String, onResult: (WidgetSpec) -> Unit) {
         viewModelScope.launch {
+            val localCfg = settingsStore.localAiSettingsFlow.first()
             val provider = activeProvider.value
             val apiKey = vault.getApiKey(provider)
-            if (apiKey.isBlank()) {
-                val local = WidgetSpecParser.generateFromPrompt(prompt)
-                onResult(local)
-                _statusBanner.value = "Шаблон «${local.template.label}» собран локально"
-                return@launch
-            }
-            val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
-            val model = settingsStore.observeProviderModel(provider).first()
+            val candidates = kotoApp.localInferenceEngine.getCandidates()
+            val safeBudget = kotoApp.deviceProfiler.snapshot(localCfg.performanceProfile).safeModelBudgetMb
+            val route = com.koto.companion.data.localai.SmartModelRouter.selectRoute(
+                prompt = prompt,
+                mode = localCfg.routerMode,
+                downloadedModels = candidates,
+                selectedManualModelId = localCfg.selectedLocalModelId,
+                safeRamBudgetMb = safeBudget,
+                allowCloudFallback = localCfg.allowCloudFallback,
+                hasCloudKey = apiKey.isNotBlank(),
+                isNetworkConnected = localCfg.routerMode != com.koto.companion.data.localai.RouterMode.OFFLINE
+            )
+
             val sys = """
                 Ты — дизайнер виджетов Koto Glass. Сгенерируй ТОЛЬКО JSON-объект без markdown:
                 {"template":"REMINDER|CHECKLIST|SCHEDULE|TIMER|COUNTDOWN|NOTE|PROGRESS|CALENDAR|HABITS|WEATHER","title":"...","subtitle":"...","items":[{"id":"1","label":"...","timeLabel":"09:00","streak":0}],"noteBody":"...","minutes":25,"daysLeft":14,"weatherCity":"...","style":{"opacity":0.78,"tint":"FROST_SILVER|GRAPHITE|MILKY_WHITE|SLATE_MIST|OLIVE_MIST","cornerRadiusDp":28,"showMascot":true,"layoutMode":"EXPANDED|COMPACT","contrastMode":"AUTO|LIGHT_WALLPAPER|DARK_WALLPAPER","progressStyle":"DOTS|BARS|RING"}}
                 Никакого исполняемого кода, никаких фиолетовых оттенков.
             """.trimIndent()
             val sb = StringBuilder()
-            repo.aiClient.streamChat(
-                provider = provider,
-                apiKey = apiKey,
-                baseUrl = baseUrl,
-                model = model,
-                systemInstruction = sys,
-                messages = listOf(com.koto.companion.domain.model.PromptMessage(role = "user", text = prompt)),
-                params = GenerationParams(temperature = 0.2f, maxTokens = 700, topP = 0.9f)
-            ).collect { ev ->
-                if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+            val sourceLabel = when (route) {
+                is com.koto.companion.data.localai.RoutingDecision.UseLocal -> {
+                    kotoApp.localInferenceEngine.streamLocalChat(
+                        modelId = route.modelId,
+                        systemInstruction = sys,
+                        messages = listOf(com.koto.companion.domain.model.PromptMessage(role = "user", text = prompt)),
+                        params = GenerationParams(temperature = 0.2f, maxTokens = 512, topP = 0.9f)
+                    ).collect { ev ->
+                        if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+                    }
+                    route.displayName
+                }
+                is com.koto.companion.data.localai.RoutingDecision.UseCloud -> {
+                    if (localCfg.routerMode == com.koto.companion.data.localai.RouterMode.OFFLINE || !localCfg.allowCloudFallback) {
+                        val local = WidgetSpecParser.generateFromPrompt(prompt)
+                        onResult(local)
+                        _statusBanner.value = "Шаблон «${local.template.label}» собран локально (Offline)"
+                        return@launch
+                    }
+                    val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
+                    val model = settingsStore.observeProviderModel(provider).first()
+                    repo.aiClient.streamChat(
+                        provider = provider,
+                        apiKey = apiKey,
+                        baseUrl = baseUrl,
+                        model = model,
+                        systemInstruction = sys,
+                        messages = listOf(com.koto.companion.domain.model.PromptMessage(role = "user", text = prompt)),
+                        params = GenerationParams(temperature = 0.2f, maxTokens = 700, topP = 0.9f)
+                    ).collect { ev ->
+                        if (ev is AiStreamEvent.Delta) sb.append(ev.text)
+                    }
+                    model
+                }
+                is com.koto.companion.data.localai.RoutingDecision.Unavailable -> {
+                    val local = WidgetSpecParser.generateFromPrompt(prompt)
+                    onResult(local)
+                    _statusBanner.value = "Шаблон «${local.template.label}» собран локально"
+                    return@launch
+                }
             }
+
             val parsed = WidgetSpecParser.parseFromAiJson(sb.toString())
                 ?: WidgetSpecParser.generateFromPrompt(prompt)
             onResult(parsed)
-            _statusBanner.value = "Виджет «${parsed.title}» готов к настройке"
+            _statusBanner.value = "Виджет «${parsed.title}» готов ($sourceLabel)"
         }
     }
 

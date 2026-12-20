@@ -43,13 +43,15 @@ data class LocalModelSpec(
     val fileName: String,
     val downloadUrl: String,
     val expectedSha256: String = "",
+    val minLlamaTag: String = "b5401",
     val shortNote: String
 )
 
 /**
- * Curated catalog of open-weight GGUF models.
+ * Curated catalog of open-weight GGUF models verified for llama.cpp b5401+ (incl. Qwen3).
  * Zero model weights are bundled in the APK — users download directly over HTTPS
  * or import their own .gguf files via Storage Access Framework.
+ * Note: estimatedRamMb includes weights + F16 KV cache + runtime scratch buffers.
  */
 object LocalModelCatalog {
 

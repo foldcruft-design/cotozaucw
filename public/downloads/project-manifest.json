@@ -2,17 +2,17 @@
   "projectName": "Koto — AI Companion",
   "packageName": "com.koto.companion",
   "zipUrl": "/downloads/koto-android-companion.zip",
-  "zipSizeBytes": 5860228,
-  "uncompressedBytes": 6626904,
+  "zipSizeBytes": 5879157,
+  "uncompressedBytes": 6711670,
   "fileCount": 103,
   "files": [
     {
       "path": ".github/workflows/build.yml",
-      "sizeBytes": 5053
+      "sizeBytes": 7756
     },
     {
       "path": ".github/workflows/release.yml",
-      "sizeBytes": 6457
+      "sizeBytes": 8957
     },
     {
       "path": ".gitignore",
@@ -20,11 +20,11 @@
     },
     {
       "path": "README.md",
-      "sizeBytes": 12374
+      "sizeBytes": 17507
     },
     {
       "path": "app/build.gradle.kts",
-      "sizeBytes": 5400
+      "sizeBytes": 5399
     },
     {
       "path": "app/proguard-rules.pro",
@@ -36,15 +36,15 @@
     },
     {
       "path": "app/src/main/cpp/CMakeLists.txt",
-      "sizeBytes": 3304
+      "sizeBytes": 5133
     },
     {
       "path": "app/src/main/cpp/koto_llama_jni.cpp",
-      "sizeBytes": 21829
+      "sizeBytes": 33600
     },
     {
       "path": "app/src/main/java/com/koto/companion/KotoApplication.kt",
-      "sizeBytes": 3673
+      "sizeBytes": 3738
     },
     {
       "path": "app/src/main/java/com/koto/companion/MainActivity.kt",
@@ -52,7 +52,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/AgentEngine.kt",
-      "sizeBytes": 9967
+      "sizeBytes": 14783
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/CheckpointManager.kt",
@@ -72,7 +72,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/TaskPlanner.kt",
-      "sizeBytes": 13275
+      "sizeBytes": 15048
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/TaskVerifier.kt",
@@ -80,7 +80,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/ToolExecutor.kt",
-      "sizeBytes": 31300
+      "sizeBytes": 32198
     },
     {
       "path": "app/src/main/java/com/koto/companion/agent/ToolRegistry.kt",
@@ -96,7 +96,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/local/KotoDatabase.kt",
-      "sizeBytes": 19099
+      "sizeBytes": 23235
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/local/SettingsStore.kt",
@@ -104,27 +104,27 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/DeviceProfiler.kt",
-      "sizeBytes": 9326
+      "sizeBytes": 9331
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/LlamaBridge.kt",
-      "sizeBytes": 9434
+      "sizeBytes": 10729
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/LocalChatTemplateFormatter.kt",
-      "sizeBytes": 3359
+      "sizeBytes": 3343
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/LocalInferenceEngine.kt",
-      "sizeBytes": 12228
+      "sizeBytes": 17692
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/LocalModelCatalog.kt",
-      "sizeBytes": 13223
+      "sizeBytes": 13389
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/ModelDownloadManager.kt",
-      "sizeBytes": 15282
+      "sizeBytes": 24700
     },
     {
       "path": "app/src/main/java/com/koto/companion/data/localai/SmartModelRouter.kt",
@@ -148,7 +148,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/domain/tools/SafFileManager.kt",
-      "sizeBytes": 12438
+      "sizeBytes": 17852
     },
     {
       "path": "app/src/main/java/com/koto/companion/overlay/AdaptiveBehaviorController.kt",
@@ -184,7 +184,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/service/ReminderWorker.kt",
-      "sizeBytes": 3797
+      "sizeBytes": 4930
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/components/GlassPanel.kt",
@@ -200,7 +200,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/KotoWorkspaceScreen.kt",
-      "sizeBytes": 34436
+      "sizeBytes": 34451
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/LocalModelsScreen.kt",
@@ -208,7 +208,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/screens/WidgetStudioScreen.kt",
-      "sizeBytes": 37872
+      "sizeBytes": 37941
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/theme/KotoTheme.kt",
@@ -216,19 +216,19 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/ui/viewmodel/KotoViewModel.kt",
-      "sizeBytes": 53471
+      "sizeBytes": 56224
     },
     {
       "path": "app/src/main/java/com/koto/companion/voice/KotoVoiceEngine.kt",
-      "sizeBytes": 6868
+      "sizeBytes": 6880
     },
     {
       "path": "app/src/main/java/com/koto/companion/widgets/KotoGlanceWidget.kt",
-      "sizeBytes": 30637
+      "sizeBytes": 32866
     },
     {
       "path": "app/src/main/java/com/koto/companion/widgets/KotoWidgetManager.kt",
-      "sizeBytes": 10147
+      "sizeBytes": 16236
     },
     {
       "path": "app/src/main/java/com/koto/companion/widgets/WidgetModels.kt",
@@ -236,11 +236,11 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/workspace/KotoWorkspaceManager.kt",
-      "sizeBytes": 21224
+      "sizeBytes": 27411
     },
     {
       "path": "app/src/main/java/com/koto/companion/workspace/ProjectAnalyzer.kt",
-      "sizeBytes": 10109
+      "sizeBytes": 11792
     },
     {
       "path": "app/src/main/java/com/koto/companion/workspace/WorkspaceDiffEngine.kt",
@@ -384,7 +384,7 @@
     },
     {
       "path": "app/src/test/java/com/koto/companion/KotoCoreTests.kt",
-      "sizeBytes": 29792
+      "sizeBytes": 37019
     },
     {
       "path": "build.gradle.kts",

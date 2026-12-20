@@ -166,6 +166,24 @@ data class WorkspaceIndexEntity(
     val updatedAt: Long
 )
 
+@Entity(tableName = "widget_bindings")
+data class WidgetBindingEntity(
+    @PrimaryKey val appWidgetId: Int,
+    val widgetId: Long,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "agent_operations")
+data class AgentOperationEntity(
+    @PrimaryKey val opId: String,
+    val runId: String,
+    val toolName: String,
+    val status: String, // "COMPLETED" | "FAILED" | "CANCELLED"
+    val resultSummary: String,
+    val createdId: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
@@ -397,6 +415,39 @@ interface WorkspaceIndexDao {
     suspend fun clearForTree(treeUri: String)
 }
 
+@Dao
+interface WidgetBindingDao {
+    @Query("SELECT widgetId FROM widget_bindings WHERE appWidgetId = :appWidgetId LIMIT 1")
+    suspend fun getWidgetId(appWidgetId: Int): Long?
+
+    @Query("SELECT * FROM widget_bindings")
+    suspend fun getAll(): List<WidgetBindingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun bind(entity: WidgetBindingEntity)
+
+    @Query("DELETE FROM widget_bindings WHERE appWidgetId = :appWidgetId")
+    suspend fun unbindAppWidget(appWidgetId: Int)
+
+    @Query("DELETE FROM widget_bindings WHERE widgetId = :widgetId")
+    suspend fun unbindByWidgetId(widgetId: Long)
+}
+
+@Dao
+interface AgentOperationDao {
+    @Query("SELECT * FROM agent_operations WHERE opId = :opId LIMIT 1")
+    suspend fun getById(opId: String): AgentOperationEntity?
+
+    @Query("SELECT * FROM agent_operations WHERE runId = :runId ORDER BY createdAt ASC")
+    suspend fun getForRun(runId: String): List<AgentOperationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: AgentOperationEntity)
+
+    @Query("DELETE FROM agent_operations WHERE runId = :runId")
+    suspend fun clearForRun(runId: String)
+}
+
 @Database(
     entities = [
         ConversationEntity::class,
@@ -410,9 +461,11 @@ interface WorkspaceIndexDao {
         LocalModelEntity::class,
         AgentCheckpointEntity::class,
         WorkspaceSnapshotEntity::class,
-        WorkspaceIndexEntity::class
+        WorkspaceIndexEntity::class,
+        WidgetBindingEntity::class,
+        AgentOperationEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -428,10 +481,43 @@ abstract class KotoDatabase : RoomDatabase() {
     abstract fun agentCheckpointDao(): AgentCheckpointDao
     abstract fun workspaceSnapshotDao(): WorkspaceSnapshotDao
     abstract fun workspaceIndexDao(): WorkspaceIndexDao
+    abstract fun widgetBindingDao(): WidgetBindingDao
+    abstract fun agentOperationDao(): AgentOperationDao
 
     companion object {
         @Volatile
         private var INSTANCE: KotoDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS hidden_files (
+                        uriString TEXT NOT NULL PRIMARY KEY,
+                        displayName TEXT NOT NULL,
+                        hidden INTEGER NOT NULL DEFAULT 1,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_runs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        goal TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        stepsCount INTEGER NOT NULL,
+                        stepsJson TEXT NOT NULL,
+                        undoKind TEXT,
+                        undoTargetId TEXT,
+                        undoPreviousValue TEXT,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -532,6 +618,33 @@ abstract class KotoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS widget_bindings (
+                        appWidgetId INTEGER NOT NULL PRIMARY KEY,
+                        widgetId INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_operations (
+                        opId TEXT NOT NULL PRIMARY KEY,
+                        runId TEXT NOT NULL,
+                        toolName TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        resultSummary TEXT NOT NULL,
+                        createdId TEXT,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KotoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -539,8 +652,7 @@ abstract class KotoDatabase : RoomDatabase() {
                     KotoDatabase::class.java,
                     "koto_companion.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

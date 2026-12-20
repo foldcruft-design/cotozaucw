@@ -42,17 +42,30 @@
 - **`ProactiveAssistant.kt`** — ненавязчивые стеклянные облачка с напоминаниями, завершёнными таймерами и итогами поручений агента с защитой от спама.
 - **Новые инструменты агента**: `create_widget`, `update_widget`, `delete_widget`, `create_reminder`, `create_timer`, `create_checklist`, `schedule_task` (все синхронизируются с Room, WorkManager и Jetpack Glance).
 
+### 6. Локальный ИИ на базе `llama.cpp b5401` (`com.koto.companion.data.localai` и `app/src/main/cpp`)
+Целевая платформа — **OnePlus Ace 3 (Snapdragon 8 Gen 2 / SM8550, 16 ГБ RAM, Adreno 740, ARM64)**.
+- **`CMakeLists.txt` + `koto_llama_jni.cpp`**: обновлены до **`b5401`** с поддержкой **Qwen3**; скрытая сборка заглушки запрещена (`FATAL_ERROR` без явного `-DKOTO_ALLOW_NO_LLAMA=ON`). При конфигурации проверяются реальные заголовки `include/llama.h` (`llama_memory_clear` / `llama_kv_self_clear` / `llama_kv_cache_clear`, `llama_model_chat_template`, `llama_model_meta_val_str`). Сохранено выравнивание сегментов ELF под страницы **16 КБ** (`-Wl,-z,max-page-size=16384`).
+- **Надёжность инференса**: кольцевой буфер `llama_log_set` с классификацией ошибок (`ARCH_UNSUPPORTED`, `CORRUPT_GGUF`, `FILE_UNREADABLE`, `OOM_RAM`, `CONTEXT_ALLOC`, `DECODE_ERROR`), `Mutex` и `std::atomic<bool>` для защиты от гонок при загрузке/выгрузке, строгая обработка ошибок `llama_decode` (включая переполнение KV-кэша `rc == 1`), KV-кэш по умолчанию **`F16`**, встроенные шаблоны чата из GGUF с откатом на `LocalChatTemplateFormatter`, автоматический повтор на CPU с уменьшенным контекстом при ошибке загрузки и асинхронная выгрузка `unloadModelAsync` в игровом режиме.
+- **Менеджер моделей (`ModelDownloadManager.kt`)**: проверка HTTP `206 Content-Range` при докачке, структурная проверка заголовка GGUF (magic `GGUF`, версия 2–3, число тензоров/KV), SHA-256 и размера, проверка свободного места на диске, атомарная подмена через `.tmp`/`.bak` (рабочая модель не перезаписывается при сбое), разделённые пауза/возобновление/отмена.
+
+### 7. Безопасность данных, проекты SAF и Room v6
+- **`KotoDatabase.kt` (версия 6)**: удалён `.fallbackToDestructiveMigration()`, добавлены миграции `MIGRATION_1_2` и `MIGRATION_5_6`, таблицы `widget_bindings` (независимая привязка каждого `appWidgetId` к своему `widgetId` в `KotoGlanceWidget`) и `agent_operations` (идемпотентный журнал шагов агента с передачей `{{prev_output}}`/`{{prev_id}}` и остановкой зависимых шагов при сбое).
+- **`SafFileManager.kt`**: проверка сохранённого SAF-разрешения (`hasPersistedPermission`), полная проверка SHA-256 и размера при копировании/перемещении (исходный файл удаляется только после верификации копии).
+- **`ProjectAnalyzer.kt` и `KotoWorkspaceManager.kt`**: исключение секретных файлов (`.env*`, `google-services.json`, `*.jks`, `service-account*.json` и др.), редактирование токенов в RAG (`[REDACTED_SECRET]`), инкрементальная индексация по `contentHash`, изоляция снапшотов по `treeUri`, полный проверяемый экспорт ZIP без скрытых пропусков и расширенный шаблон `ANDROID_COMPOSE`.
+- **Строгий режим `OFFLINE`**: единая маршрутизация через `SmartModelRouter` для чата, планировщика, генератора виджетов и погоды — облачные запросы полностью блокируются в офлайн-режиме.
+- **Транзакции и уведомления**: мутации виджетов выполняются через `db.withTransaction`; напоминания и таймеры `ReminderWorker` используют уникальные имена и автоматически отменяются при завершении, паузе, сбросе или удалении.
+
 ## Ограничения, о которых важно знать
 - **Распознавание текста (OCR) на кириллице**: для качественного OCR скриншотов и фото на русском языке требуется модель ИИ с поддержкой зрения (vision API); локальный офлайн-OCR не встроен.
 - **Умный игровой режим**: требует явного включения доступа к статистике использования (`UsageStatsManager`) в настройках Android.
 - **Размытие обоев в виджетах**: поскольку не все Android-лаунчеры поддерживают системный blur под `AppWidget`, эффект матового стекла надёжно реализован полупрозрачными слоями, серебристой рамкой и верхними бликами.
-- **Локальная сборка APK в веб-среде**: в контейнере генерации нет JDK 17 и Android SDK, поэтому APK не предсобран в архиве — сборка выполняется в GitHub Actions или локально через Android Studio.
+- **Сборка и тестирование на устройстве в веб-контейнере**: в этой среде отсутствуют JDK 17, Gradle, Android SDK/NDK и физический OnePlus Ace 3, поэтому компиляция `libkoto_llama.so` (`b5401`), `testDebugUnitTest`, `lintDebug`, `assembleDebug` и проверка на устройстве должны выполняться в **GitHub Actions** или локально через Android Studio.
 
 ## Автоматическая сборка APK через GitHub Actions
 
 1. Создайте репозиторий на GitHub и загрузите **все файлы из корня архива** (включая скрытую папку `.github/`).
 2. Откройте вкладку **Actions** → выберите **Build Debug APK** → нажмите **Run workflow** (или сделайте `push` в `main`).
-3. Скачайте артефакт **`koto-debug-apk`** (`app-debug.apk`).
+3. Скачайте артефакт **`koto-debug-apk`** (`app-debug.apk`) и при необходимости логи **`koto-ci-reports`**.
 
 Для подписанного релиза по тегу `v*` добавьте в **Settings → Secrets and variables → Actions**:
 - `ANDROID_KEYSTORE_BASE64`
@@ -60,7 +73,7 @@
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-Workflow проверяет зависимости, запускает юнит-тесты, `lintDebug`, собирает APK, проверяет целостность (`unzip -t`, `zipalign -c 4`, `apksigner verify --verbose`) и загружает артефакт с `compression-level: 0` во избежание проблем двойного сжатия.
+Оба workflow (`build.yml` и `release.yml`) используют `LLAMA_CPP_TAG: b5401` (синхронизировано с ключом кеша и `CMakeLists.txt`), корректно сохраняют код возврата Gradle (`set +e; ...; RC=$?; set -e`), проверяют целостность Gradle Wrapper, запускают `testDebugUnitTest`, строгий `lintDebug` (`abortOnError = true`), собирают APK, проверяют размер `lib/arm64-v8a/libkoto_llama.so` (`>= 500 КБ`, защита от заглушки), выравнивание сегментов ELF `LOAD` под 16 КБ (`llvm-readelf -l`), `unzip -t`, `zipalign -c 4`, `apksigner verify --verbose` и сохраняют логи CI (`if: always()`).
 
 ## Локальная сборка
 

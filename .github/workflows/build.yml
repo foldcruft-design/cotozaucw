@@ -20,6 +20,9 @@ concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  LLAMA_CPP_TAG: b5401
+
 jobs:
   build:
     name: Test, Lint & Assemble Debug APK
@@ -55,59 +58,90 @@ jobs:
             "ndk;26.3.11579264" \
             "cmake;3.22.1"
 
-      - name: Cache llama.cpp (b4900)
+      - name: Cache llama.cpp (${{ env.LLAMA_CPP_TAG }})
         id: llama-cache
         uses: actions/cache@v4
         with:
           path: app/src/main/cpp/llama.cpp
-          key: llama-cpp-b4900
+          key: llama-cpp-${{ env.LLAMA_CPP_TAG }}
 
-      - name: Fetch llama.cpp (b4900)
+      - name: Fetch llama.cpp (${{ env.LLAMA_CPP_TAG }})
         if: steps.llama-cache.outputs.cache-hit != 'true'
         run: |
           rm -rf app/src/main/cpp/llama.cpp
-          git clone --depth 1 --branch b4900 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+          git clone --depth 1 --branch "${LLAMA_CPP_TAG}" https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+          test -f app/src/main/cpp/llama.cpp/CMakeLists.txt
+          test -f app/src/main/cpp/llama.cpp/include/llama.h
+
+      - name: Verify Gradle Wrapper integrity
+        run: |
+          test -f gradlew
+          test -f gradle/wrapper/gradle-wrapper.jar
+          test -f gradle/wrapper/gradle-wrapper.properties
+          chmod +x gradlew
 
       - name: Cache & setup Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
 
       - name: Verify Gradle dependencies
         run: ./gradlew :app:dependencies --configuration debugCompileClasspath --console=plain
 
       - name: Run unit tests
         run: |
-          if ! ./gradlew testDebugUnitTest --stacktrace --console=plain > /tmp/gradle-test.log 2>&1; then
-            RC=$?
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace --console=plain > /tmp/gradle-test.log 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
             cat /tmp/gradle-test.log
             {
-              echo "=== Gradle Error Summary ==="
-              SUMMARY="$(grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED|file:///' /tmp/gradle-test.log | head -n 60 || true)"
+              echo "=== Gradle Unit Test Error Summary (exit code ${RC}) ==="
+              SUMMARY="$(grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED|file:///' /tmp/gradle-test.log | head -n 80 || true)"
               if [ -n "$SUMMARY" ]; then
                 echo "$SUMMARY"
               else
-                tail -n 30 /tmp/gradle-test.log
+                tail -n 40 /tmp/gradle-test.log
               fi
               if [ -d app/build/test-results/testDebugUnitTest ]; then
                 echo "=== Failed Test Cases ==="
                 grep -rnE '<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
               fi
             } | tee -a "$GITHUB_STEP_SUMMARY"
-            exit $RC
+            exit "$RC"
           fi
           tail -n 20 /tmp/gradle-test.log
 
       - name: Run Android Lint
-        run: ./gradlew lintDebug --stacktrace
+        run: |
+          set +e
+          ./gradlew lintDebug --stacktrace --console=plain > /tmp/gradle-lint.log 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            cat /tmp/gradle-lint.log
+            echo "=== Android Lint Error Summary (exit code ${RC}) ===" >> "$GITHUB_STEP_SUMMARY"
+            grep -nE 'Error:|Execution failed|What went wrong|lint-results' /tmp/gradle-lint.log | head -n 60 >> "$GITHUB_STEP_SUMMARY" || true
+            exit "$RC"
+          fi
+          tail -n 20 /tmp/gradle-lint.log
 
-      - name: Assemble Debug APK (ARM64 + libkoto_llama.so)
+      - name: Assemble Debug APK (ARM64 + real llama.cpp ${{ env.LLAMA_CPP_TAG }})
         env:
           ENABLE_VULKAN: ${{ github.event.inputs.enable_vulkan == 'true' && 'true' || 'false' }}
-        run: ./gradlew assembleDebug -PKOTO_ENABLE_VULKAN="${ENABLE_VULKAN}" --stacktrace
+        run: |
+          set +e
+          ./gradlew assembleDebug -PKOTO_ENABLE_VULKAN="${ENABLE_VULKAN}" --stacktrace --console=plain > /tmp/gradle-build.log 2>&1
+          RC=$?
+          set -e
+          if [ "$RC" -ne 0 ]; then
+            cat /tmp/gradle-build.log
+            echo "=== Assemble Error Summary (exit code ${RC}) ===" >> "$GITHUB_STEP_SUMMARY"
+            grep -nE '^e:|CMake Error|error:|Execution failed|What went wrong|FAILED' /tmp/gradle-build.log | head -n 80 >> "$GITHUB_STEP_SUMMARY" || true
+            exit "$RC"
+          fi
+          tail -n 20 /tmp/gradle-build.log
 
-      - name: Verify Debug APK integrity, native libs & signature
+      - name: Verify Debug APK integrity, native libs, 16KB alignment & signature
         run: |
           APK_PATH="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
           if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
@@ -120,6 +154,23 @@ jobs:
           unzip -t "$APK_PATH" | tail -n 5
           echo "Checking native ARM64 llama.cpp library:"
           unzip -l "$APK_PATH" | grep 'lib/arm64-v8a/libkoto_llama.so'
+          mkdir -p /tmp/apk_so_check
+          unzip -o -j "$APK_PATH" 'lib/arm64-v8a/libkoto_llama.so' -d /tmp/apk_so_check
+          SO_SIZE=$(stat -c%s /tmp/apk_so_check/libkoto_llama.so)
+          echo "libkoto_llama.so size: ${SO_SIZE} bytes"
+          if [ "$SO_SIZE" -lt 500000 ]; then
+            echo "ERROR: libkoto_llama.so is unexpectedly small (${SO_SIZE} bytes) — stub build detected!" >&2
+            exit 1
+          fi
+          READELF="$(find "${ANDROID_HOME}/ndk/26.3.11579264" -name llvm-readelf -type f | head -n 1 || true)"
+          if [ -n "$READELF" ]; then
+            echo "Checking 16KB ELF LOAD segment alignment via ${READELF}:"
+            "$READELF" -l /tmp/apk_so_check/libkoto_llama.so | grep -E 'LOAD'
+            ALIGN_BAD=$("$READELF" -l /tmp/apk_so_check/libkoto_llama.so | awk '/LOAD/{print $NF}' | grep -vE '0x4000|0x10000|0x40000' || true)
+            if [ -n "$ALIGN_BAD" ]; then
+              echo "WARNING: Non-16KB LOAD alignment found: $ALIGN_BAD" >&2
+            fi
+          fi
           BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
           "${BUILD_TOOLS}/zipalign" -c 4 "$APK_PATH"
           "${BUILD_TOOLS}/apksigner" verify --verbose "$APK_PATH"
@@ -133,11 +184,16 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Lint report
+      - name: Upload Test, Lint & Build logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: koto-lint-report
-          path: app/build/reports/lint-results-debug.html
+          name: koto-ci-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/tests/testDebugUnitTest
+            /tmp/gradle-test.log
+            /tmp/gradle-lint.log
+            /tmp/gradle-build.log
           if-no-files-found: ignore
           retention-days: 14

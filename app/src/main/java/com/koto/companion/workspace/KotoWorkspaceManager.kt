@@ -198,6 +198,9 @@ class KotoWorkspaceManager(
     suspend fun restoreSnapshot(treeUri: String, snapshotId: Long): Result<String> = withContext(Dispatchers.IO) {
         val snap = db.workspaceSnapshotDao().getById(snapshotId)
             ?: return@withContext Result.failure(IllegalStateException("Снимок версии не найден"))
+        if (snap.treeUri != treeUri) {
+            return@withContext Result.failure(IllegalStateException("Снимок принадлежит другому проекту."))
+        }
         writeFile(treeUri, snap.relativePath, snap.contentBefore, note = "Восстановление версии #${snap.id}")
     }
 
@@ -205,8 +208,13 @@ class KotoWorkspaceManager(
         withContext(Dispatchers.IO) {
             val q = query.trim().lowercase()
             if (q.isEmpty()) return@withContext emptyList()
-            val nodes = loadTree(treeUri, maxDepth = 5, maxNodes = 300)
-                .filter { !it.isDirectory && ProjectAnalyzer.isTextSourceFile(it.name) && it.sizeBytes <= 400_000L }
+            val nodes = loadTree(treeUri, maxDepth = 6, maxNodes = 600)
+                .filter {
+                    !it.isDirectory &&
+                        !ProjectAnalyzer.isSecretFile(it.relativePath) &&
+                        ProjectAnalyzer.isTextSourceFile(it.name) &&
+                        it.sizeBytes <= 400_000L
+                }
             val hits = mutableListOf<WorkspaceSearchHit>()
             for (node in nodes) {
                 if (hits.size >= maxHits) break
@@ -217,7 +225,7 @@ class KotoWorkspaceManager(
                             WorkspaceSearchHit(
                                 relativePath = node.relativePath,
                                 lineNumber = idx + 1,
-                                linePreview = line.trim().take(160)
+                                linePreview = ProjectAnalyzer.scrubSecrets(line.trim()).take(160)
                             )
                         )
                     }
@@ -226,15 +234,34 @@ class KotoWorkspaceManager(
             hits
         }
 
+    /**
+     * Incrementally indexes text source files inside [treeUri], skipping secret files
+     * and reusing cached index records whenever contentHash is unchanged.
+     */
     suspend fun indexProject(treeUri: String): Result<Int> = withContext(Dispatchers.IO) {
-        val nodes = loadTree(treeUri, maxDepth = 5, maxNodes = 250)
-            .filter { !it.isDirectory && ProjectAnalyzer.isTextSourceFile(it.name) && it.sizeBytes <= 350_000L }
-        val entries = mutableListOf<WorkspaceIndexEntity>()
+        val nodes = loadTree(treeUri, maxDepth = 6, maxNodes = 600)
+            .filter {
+                !it.isDirectory &&
+                    !ProjectAnalyzer.isSecretFile(it.relativePath) &&
+                    ProjectAnalyzer.isTextSourceFile(it.name) &&
+                    it.sizeBytes <= 350_000L
+            }
+        val existingByPath = db.workspaceIndexDao().getForTree(treeUri).associateBy { it.relativePath }
+        val updatedEntries = mutableListOf<WorkspaceIndexEntity>()
         val now = System.currentTimeMillis()
+        var unchangedCount = 0
+
         for (node in nodes) {
             val text = readFile(treeUri, node.relativePath, maxBytes = 200_000).getOrNull() ?: continue
+            val hash = ProjectAnalyzer.computeContentHash(text)
+            val prev = existingByPath[node.relativePath]
+            if (prev != null && prev.contentHash == hash) {
+                updatedEntries.add(prev)
+                unchangedCount++
+                continue
+            }
             val analyzed = ProjectAnalyzer.analyzeFile(node.relativePath, text)
-            entries.add(
+            updatedEntries.add(
                 WorkspaceIndexEntity(
                     id = "${treeUri.hashCode()}:${analyzed.relativePath}",
                     treeUri = treeUri,
@@ -249,24 +276,31 @@ class KotoWorkspaceManager(
                 )
             )
         }
+        // Keep strictly files belonging to this project treeUri
         db.workspaceIndexDao().clearForTree(treeUri)
-        if (entries.isNotEmpty()) db.workspaceIndexDao().upsertAll(entries)
-        Result.success(entries.size)
+        if (updatedEntries.isNotEmpty()) db.workspaceIndexDao().upsertAll(updatedEntries)
+        Result.success(updatedEntries.size)
     }
 
     suspend fun buildRagContext(treeUri: String, query: String, charBudget: Int = 4500): String =
         withContext(Dispatchers.IO) {
-            val nodes = loadTree(treeUri, maxDepth = 4, maxNodes = 160)
-                .filter { !it.isDirectory && ProjectAnalyzer.isTextSourceFile(it.name) && it.sizeBytes <= 200_000L }
+            val nodes = loadTree(treeUri, maxDepth = 5, maxNodes = 240)
+                .filter {
+                    !it.isDirectory &&
+                        !ProjectAnalyzer.isSecretFile(it.relativePath) &&
+                        ProjectAnalyzer.isTextSourceFile(it.name) &&
+                        it.sizeBytes <= 200_000L
+                }
             val pairs = mutableListOf<Pair<AnalyzedFile, String>>()
-            for (n in nodes.take(80)) {
+            for (n in nodes.take(100)) {
                 val content = readFile(treeUri, n.relativePath, maxBytes = 120_000).getOrNull() ?: continue
-                pairs.add(ProjectAnalyzer.analyzeFile(n.relativePath, content) to content)
+                val safe = ProjectAnalyzer.scrubSecrets(content)
+                pairs.add(ProjectAnalyzer.analyzeFile(n.relativePath, safe) to safe)
             }
             val snippets = ProjectAnalyzer.retrieveRelevantContext(query, pairs, charBudget)
             if (snippets.isEmpty()) return@withContext ""
             buildString {
-                appendLine("Релевантные фрагменты проекта:")
+                appendLine("Релевантные фрагменты проекта (секреты скрыты):")
                 snippets.forEach { s ->
                     appendLine("\n### ${s.relativePath} (${s.language})")
                     appendLine(s.snippet)
@@ -330,47 +364,101 @@ class KotoWorkspaceManager(
                     """.trimIndent(),
                     "$cleanName/README.md" to "# $cleanName\n\nСоздано в Koto Workspace.\n"
                 )
-                ProjectScaffoldKind.ANDROID_COMPOSE -> mapOf(
-                    "$cleanName/settings.gradle.kts" to """
-                        pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-                        dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-                        rootProject.name = "$cleanName"
-                        include(":app")
-                    """.trimIndent(),
-                    "$cleanName/build.gradle.kts" to """
-                        plugins {
-                            id("com.android.application") version "8.7.3" apply false
-                            id("org.jetbrains.kotlin.android") version "2.0.21" apply false
-                            id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
-                        }
-                    """.trimIndent(),
-                    "$cleanName/app/build.gradle.kts" to """
-                        plugins {
-                            id("com.android.application")
-                            id("org.jetbrains.kotlin.android")
-                            id("org.jetbrains.kotlin.plugin.compose")
-                        }
-                        android {
-                            namespace = "com.example.${cleanName.lowercase()}"
-                            compileSdk = 35
-                            defaultConfig { applicationId = "com.example.${cleanName.lowercase()}"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "1.0" }
-                            buildFeatures { compose = true }
-                        }
-                    """.trimIndent(),
-                    "$cleanName/.github/workflows/build.yml" to """
-                        name: Build APK
-                        on: [push, workflow_dispatch]
-                        jobs:
-                          build:
-                            runs-on: ubuntu-latest
-                            steps:
-                              - uses: actions/checkout@v4
-                              - uses: actions/setup-java@v4
-                                with: { distribution: temurin, java-version: '17' }
-                              - run: chmod +x gradlew && ./gradlew assembleDebug
-                    """.trimIndent(),
-                    "$cleanName/README.md" to "# $cleanName\n\nЛокальная компиляция APK на телефоне недоступна без JDK/Android SDK — используйте `.github/workflows/build.yml` для облачной сборки.\n"
-                )
+                ProjectScaffoldKind.ANDROID_COMPOSE -> {
+                    val pkg = "com.example.${cleanName.lowercase()}"
+                    val pkgPath = pkg.replace('.', '/')
+                    mapOf(
+                        "$cleanName/settings.gradle.kts" to """
+                            pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+                            dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+                            rootProject.name = "$cleanName"
+                            include(":app")
+                        """.trimIndent(),
+                        "$cleanName/gradle.properties" to """
+                            org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+                            android.useAndroidX=true
+                            kotlin.code.style=official
+                        """.trimIndent(),
+                        "$cleanName/gradle/wrapper/gradle-wrapper.properties" to """
+                            distributionBase=GRADLE_USER_HOME
+                            distributionPath=wrapper/dists
+                            distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
+                            networkTimeout=10000
+                            validateDistributionUrl=true
+                            zipStoreBase=GRADLE_USER_HOME
+                            zipStorePath=wrapper/dists
+                        """.trimIndent(),
+                        "$cleanName/gradlew" to """
+                            #!/bin/sh
+                            exec gradle "$@"
+                        """.trimIndent(),
+                        "$cleanName/build.gradle.kts" to """
+                            plugins {
+                                id("com.android.application") version "8.7.3" apply false
+                                id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+                                id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+                            }
+                        """.trimIndent(),
+                        "$cleanName/app/build.gradle.kts" to """
+                            plugins {
+                                id("com.android.application")
+                                id("org.jetbrains.kotlin.android")
+                                id("org.jetbrains.kotlin.plugin.compose")
+                            }
+                            android {
+                                namespace = "$pkg"
+                                compileSdk = 35
+                                defaultConfig { applicationId = "$pkg"; minSdk = 29; targetSdk = 35; versionCode = 1; versionName = "1.0" }
+                                buildFeatures { compose = true }
+                                compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+                                kotlinOptions { jvmTarget = "17" }
+                            }
+                        """.trimIndent(),
+                        "$cleanName/app/src/main/AndroidManifest.xml" to """
+                            <?xml version="1.0" encoding="utf-8"?>
+                            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                                <application android:label="$cleanName">
+                                    <activity android:name=".MainActivity" android:exported="true">
+                                        <intent-filter>
+                                            <action android:name="android.intent.action.MAIN" />
+                                            <category android:name="android.intent.category.LAUNCHER" />
+                                        </intent-filter>
+                                    </activity>
+                                </application>
+                            </manifest>
+                        """.trimIndent(),
+                        "$cleanName/app/src/main/java/$pkgPath/MainActivity.kt" to """
+                            package $pkg
+
+                            import android.os.Bundle
+                            import androidx.activity.ComponentActivity
+                            import androidx.activity.compose.setContent
+                            import androidx.compose.material3.Text
+
+                            class MainActivity : ComponentActivity() {
+                                override fun onCreate(savedInstanceState: Bundle?) {
+                                    super.onCreate(savedInstanceState)
+                                    setContent { Text("$cleanName готов") }
+                                }
+                            }
+                        """.trimIndent(),
+                        "$cleanName/.github/workflows/build.yml" to """
+                            name: Build APK
+                            on: [push, workflow_dispatch]
+                            jobs:
+                              build:
+                                runs-on: ubuntu-latest
+                                steps:
+                                  - uses: actions/checkout@v4
+                                  - uses: actions/setup-java@v4
+                                    with: { distribution: temurin, java-version: '17' }
+                                  - uses: gradle/actions/setup-gradle@v4
+                                    with: { gradle-version: '8.10.2' }
+                                  - run: gradle assembleDebug
+                        """.trimIndent(),
+                        "$cleanName/README.md" to "# $cleanName\n\nПроект Android Compose с конфигурацией Gradle Wrapper 8.10.2 и `.github/workflows/build.yml`.\nПримечание: для запуска `./gradlew` локально с офлайн-обёрткой добавьте `gradle-wrapper.jar` командой `gradle wrapper`.\n"
+                    )
+                }
             }
             var created = 0
             for ((path, content) in files) {
@@ -384,20 +472,46 @@ class KotoWorkspaceManager(
             val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
             val safeBase = archiveBaseName.replace(Regex("[^A-Za-z0-9_-]"), "_").ifEmpty { "koto-workspace" }
             val outFile = File(exportDir, "${safeBase}_${UUID.randomUUID().toString().take(6)}.zip")
-            val nodes = loadTree(treeUri, maxDepth = 6, maxNodes = 500).filter { !it.isDirectory }
+            val nodes = loadTree(treeUri, maxDepth = 8, maxNodes = 2000).filter {
+                !it.isDirectory && !ProjectAnalyzer.isSecretFile(it.relativePath)
+            }
             runCatching {
+                var addedCount = 0
+                var skippedCount = 0
                 ZipOutputStream(FileOutputStream(outFile)).use { zos ->
                     zos.setLevel(Deflater.DEFAULT_COMPRESSION)
                     for (node in nodes) {
-                        val safe = WorkspaceDiffEngine.sanitizeRelativePath(node.relativePath).getOrNull() ?: continue
-                        zos.putNextEntry(ZipEntry(safe))
-                        context.contentResolver.openInputStream(Uri.parse(node.uriString))?.use { input ->
-                            input.copyTo(zos)
+                        val safe = WorkspaceDiffEngine.sanitizeRelativePath(node.relativePath).getOrNull()
+                        if (safe == null) {
+                            skippedCount++
+                            continue
                         }
+                        val ins = context.contentResolver.openInputStream(Uri.parse(node.uriString))
+                        if (ins == null) {
+                            skippedCount++
+                            continue
+                        }
+                        zos.putNextEntry(ZipEntry(safe))
+                        ins.use { input -> input.copyTo(zos) }
                         zos.closeEntry()
+                        addedCount++
                     }
+                    zos.finish()
+                }
+                if (nodes.isNotEmpty() && addedCount == 0) {
+                    outFile.delete()
+                    throw IllegalStateException("Не удалось добавить ни одного файла в ZIP (пропущено: $skippedCount).")
+                }
+                if (skippedCount > 0) {
+                    outFile.delete()
+                    throw IllegalStateException("Экспорт ZIP прерван: не прочитано файлов: $skippedCount из ${nodes.size}.")
+                }
+                if (!outFile.exists() || outFile.length() == 0L) {
+                    throw IllegalStateException("Созданный ZIP-архив пуст.")
                 }
                 outFile
+            }.onFailure {
+                runCatching { outFile.delete() }
             }
         }
 

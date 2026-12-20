@@ -46,7 +46,7 @@ class KotoVoiceEngine(private val context: Context) {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                tts?.language = Locale("ru", "RU")
+                tts?.language = Locale.forLanguageTag("ru-RU")
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true

@@ -122,7 +122,7 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
                         color = g.textSecondary
                     )
                 }
-                IconButton(onClick = { vm.pinKotoWidgetToHomeScreen() }) {
+                IconButton(onClick = { vm.pinKotoWidgetToHomeScreen(draft.id.takeIf { it > 0L }) }) {
                     Icon(Icons.Outlined.PushPin, contentDescription = "На рабочий стол", tint = g.oliveAccent)
                 }
             }
@@ -354,7 +354,7 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
                 KotoSecondaryButton(
                     text = "На экран",
                     icon = Icons.Outlined.PushPin,
-                    onClick = { vm.pinKotoWidgetToHomeScreen() }
+                    onClick = { vm.pinKotoWidgetToHomeScreen(draft.id.takeIf { it > 0L }) }
                 )
             }
         }
@@ -540,7 +540,7 @@ private fun KotoGlassWidgetPreviewCard(
                     }
                 }
                 WidgetTemplate.CALENDAR -> {
-                    val fmt = SimpleDateFormat("EE", Locale("ru"))
+                    val fmt = SimpleDateFormat("EE", Locale.forLanguageTag("ru"))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         for (offset in -2..2) {
                             val c = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, offset) }
