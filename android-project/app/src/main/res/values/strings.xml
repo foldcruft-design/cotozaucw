@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Koto</string>
+    <string name="overlay_channel_name">Плавающий маскот Koto</string>
+    <string name="overlay_channel_desc">Постоянное уведомление для управления плавающим маскотом поверх приложений</string>
+    <string name="reminders_channel_name">Напоминания Koto</string>
+    <string name="reminders_channel_desc">Уведомления о таймерах и запланированных делах</string>
+    <string name="action_show_mascot">Показать</string>
+    <string name="action_hide_mascot">Скрыть</string>
+    <string name="action_stop_overlay">Выключить</string>
+    <string name="action_open_chat">Открыть чат</string>
+</resources>

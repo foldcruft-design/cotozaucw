@@ -1,0 +1,181 @@
+package com.koto.companion.data.repository
+
+import com.koto.companion.data.ai.AiProviderClient
+import com.koto.companion.data.local.ConversationEntity
+import com.koto.companion.data.local.HiddenFileEntity
+import com.koto.companion.data.local.KotoDatabase
+import com.koto.companion.data.local.MemoryEntryEntity
+import com.koto.companion.data.local.MessageEntity
+import com.koto.companion.data.local.NoteEntity
+import com.koto.companion.data.local.SettingsStore
+import com.koto.companion.data.local.TaskEntity
+import com.koto.companion.data.security.KeystoreVault
+import com.koto.companion.domain.model.AiProviderType
+import com.koto.companion.domain.model.AiStreamEvent
+import com.koto.companion.domain.model.ChatAttachment
+import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.PrivacySettings
+import com.koto.companion.domain.model.PromptMessage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class KotoMemoryExport(
+    val exportedAtMillis: Long,
+    val memoryEntries: List<MemoryEntryEntity>,
+    val notes: List<NoteEntity>,
+    val tasks: List<TaskEntity>
+)
+
+class KotoRepository(
+    private val db: KotoDatabase,
+    val settingsStore: SettingsStore,
+    val keystoreVault: KeystoreVault,
+    val aiClient: AiProviderClient
+) {
+    private val exportJson = Json { prettyPrint = true; encodeDefaults = true }
+
+    fun observeConversations(): Flow<List<ConversationEntity>> = db.conversationDao().observeAll()
+    fun observeMessages(conversationId: Long): Flow<List<MessageEntity>> =
+        db.messageDao().observeForConversation(conversationId)
+    fun observeNotes(): Flow<List<NoteEntity>> = db.noteDao().observeAll()
+    fun observeTasks(): Flow<List<TaskEntity>> = db.taskDao().observeAll()
+    fun observeMemory(): Flow<List<MemoryEntryEntity>> = db.memoryDao().observeAll()
+    fun observeHiddenFiles(): Flow<List<HiddenFileEntity>> = db.hiddenFileDao().observeAll()
+
+    suspend fun createConversation(title: String = "Новый диалог"): Long =
+        db.conversationDao().insert(ConversationEntity(title = title))
+
+    suspend fun saveMessage(
+        conversationId: Long,
+        role: String,
+        content: String,
+        providerName: String = "",
+        modelName: String = "",
+        attachmentName: String? = null
+    ): Long {
+        val id = db.messageDao().insert(
+            MessageEntity(
+                conversationId = conversationId,
+                role = role,
+                content = content,
+                providerName = providerName,
+                modelName = modelName,
+                attachmentName = attachmentName
+            )
+        )
+        if (role == "user") {
+            db.conversationDao().updateMeta(
+                id = conversationId,
+                title = content.take(44).ifBlank { "Сообщение с вложением" },
+                time = System.currentTimeMillis()
+            )
+        }
+        return id
+    }
+
+    suspend fun updateMessageContent(id: Long, content: String) {
+        db.messageDao().updateContent(id, content)
+    }
+
+    suspend fun deleteConversation(id: Long) {
+        db.messageDao().deleteForConversation(id)
+        db.conversationDao().deleteById(id)
+    }
+
+    suspend fun upsertNote(note: NoteEntity): Long = db.noteDao().upsert(note)
+    suspend fun deleteNote(note: NoteEntity) = db.noteDao().delete(note)
+
+    suspend fun upsertTask(task: TaskEntity): Long = db.taskDao().upsert(task)
+    suspend fun updateTask(task: TaskEntity) = db.taskDao().update(task)
+    suspend fun deleteTask(task: TaskEntity) = db.taskDao().delete(task)
+
+    suspend fun upsertMemory(entry: MemoryEntryEntity): Long = db.memoryDao().upsert(entry)
+    suspend fun deleteMemory(entry: MemoryEntryEntity) = db.memoryDao().delete(entry)
+    suspend fun clearAllMemory() = db.memoryDao().clearAll()
+
+    suspend fun setFileHidden(uriString: String, displayName: String, hidden: Boolean) {
+        if (hidden) db.hiddenFileDao().upsert(HiddenFileEntity(uriString, displayName, true))
+        else db.hiddenFileDao().remove(uriString)
+    }
+
+    suspend fun buildSystemPromptWithConsent(privacy: PrivacySettings): String =
+        SystemPromptComposer.compose(
+            memory = if (privacy.includeMemoryInPrompts) db.memoryDao().getEnabledForAi() else emptyList(),
+            notes = if (privacy.includeNotesInPrompts) db.noteDao().getAll().take(12) else emptyList(),
+            tasks = if (privacy.includeTasksInPrompts) db.taskDao().getAll().filter { !it.isDone }.take(15) else emptyList()
+        )
+
+    suspend fun exportMemoryJson(): String {
+        val dump = KotoMemoryExport(
+            exportedAtMillis = System.currentTimeMillis(),
+            memoryEntries = db.memoryDao().getAll(),
+            notes = db.noteDao().getAll(),
+            tasks = db.taskDao().getAll()
+        )
+        return exportJson.encodeToString(dump)
+    }
+
+    suspend fun streamReply(
+        provider: AiProviderType,
+        conversationId: Long,
+        attachments: List<ChatAttachment>,
+        privacy: PrivacySettings
+    ): Flow<AiStreamEvent> {
+        val apiKey = keystoreVault.getApiKey(provider)
+        val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
+        val model = settingsStore.observeProviderModel(provider).first()
+        val params: GenerationParams = settingsStore.observeGenerationParams(provider).first()
+        val history = db.messageDao().getForConversation(conversationId).takeLast(18)
+
+        val promptMessages = history.mapIndexed { idx, msg ->
+            PromptMessage(
+                role = msg.role,
+                text = msg.content,
+                attachments = if (idx == history.lastIndex && msg.role == "user") attachments else emptyList()
+            )
+        }
+        val sys = buildSystemPromptWithConsent(privacy)
+        return aiClient.streamChat(
+            provider = provider,
+            apiKey = apiKey,
+            baseUrl = baseUrl,
+            model = model,
+            systemInstruction = sys,
+            messages = promptMessages,
+            params = params
+        )
+    }
+}
+
+object SystemPromptComposer {
+    fun compose(
+        memory: List<MemoryEntryEntity>,
+        notes: List<NoteEntity>,
+        tasks: List<TaskEntity>
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine(
+            "Ты — Koto, дружелюбный и спокойный персональный ИИ-помощник. " +
+                "Помогай с вопросами, учёбой, планированием, переводом, анализом документов, изображений и объяснением кода. " +
+                "Отвечай ясно, структурированно и на языке пользователя. " +
+                "Не выполняй разрушительные действия без подтверждения."
+        )
+        if (memory.isNotEmpty()) {
+            sb.appendLine("\nКонтекст памяти, разрешённый пользователем:")
+            memory.forEach { sb.appendLine("- [${it.category}] ${it.key}: ${it.value}") }
+        }
+        if (notes.isNotEmpty()) {
+            sb.appendLine("\nЗаметки пользователя:")
+            notes.forEach { sb.appendLine("- ${it.title}: ${it.content.take(200)}") }
+        }
+        if (tasks.isNotEmpty()) {
+            sb.appendLine("\nАктивные задачи:")
+            tasks.forEach { sb.appendLine("- ${it.title}") }
+        }
+        return sb.toString().trim()
+    }
+}

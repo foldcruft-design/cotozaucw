@@ -1,0 +1,8 @@
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepattributes *Annotation*
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keep class com.koto.companion.data.ai.** { *; }
+-keep class com.koto.companion.data.local.** { *; }
+-keep class com.koto.companion.domain.model.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**

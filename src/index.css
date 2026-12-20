@@ -1,0 +1,112 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.koto-canvas-bg {
+  background-color: #eef0f3;
+  background-image:
+    radial-gradient(at 15% 15%, rgba(255, 255, 255, 0.92) 0px, transparent 52%),
+    radial-gradient(at 85% 12%, rgba(196, 203, 212, 0.55) 0px, transparent 48%),
+    radial-gradient(at 72% 88%, rgba(155, 168, 130, 0.14) 0px, transparent 52%);
+}
+
+.dark .koto-canvas-bg {
+  background-color: #111316;
+  background-image:
+    radial-gradient(at 18% 12%, rgba(56, 63, 74, 0.38) 0px, transparent 52%),
+    radial-gradient(at 82% 16%, rgba(36, 41, 49, 0.62) 0px, transparent 48%),
+    radial-gradient(at 72% 88%, rgba(123, 136, 98, 0.12) 0px, transparent 52%);
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(23, 26, 31, 0.08);
+  box-shadow: 0 12px 36px -18px rgba(17, 19, 22, 0.14);
+}
+
+.dark .glass-panel {
+  background: rgba(28, 32, 38, 0.72);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.52);
+}
+
+@keyframes koto-breathe {
+  0%, 100% { transform: scaleX(1) scaleY(1) translateY(0px); }
+  50% { transform: scaleX(0.986) scaleY(1.024) translateY(-2px); }
+}
+
+@keyframes koto-sleep-breathe {
+  0%, 100% { transform: scaleX(1.04) scaleY(0.94) translateY(4px); }
+  50% { transform: scaleX(1.055) scaleY(0.962) translateY(2px); }
+}
+
+@keyframes koto-joy {
+  0%, 100% { transform: translateY(0px) scaleX(1.01) scaleY(0.99); }
+  50% { transform: translateY(-16px) scaleX(0.97) scaleY(1.04); }
+}
+
+@keyframes koto-purr {
+  0%, 100% { transform: rotate(-2deg) scale(1.02); }
+  50% { transform: rotate(2deg) scale(1.03); }
+}
+
+@keyframes koto-ear-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(3.2deg); }
+  75% { transform: rotate(-3.2deg); }
+}
+
+@keyframes koto-walk {
+  0%, 100% { transform: translateY(0px) translateX(-10px); }
+  25% { transform: translateY(-9px) translateX(-3px); }
+  50% { transform: translateY(0px) translateX(6px); }
+  75% { transform: translateY(-9px) translateX(0px); }
+}
+
+@keyframes koto-stretch {
+  0%, 100% { transform: scaleX(1) scaleY(1); }
+  45% { transform: scaleX(0.93) scaleY(1.08) translateY(-8px); }
+  70% { transform: scaleX(1.03) scaleY(0.97) translateY(2px); }
+}
+
+@keyframes koto-speak {
+  0%, 100% { transform: translateY(0px) scaleY(1); }
+  50% { transform: translateY(-7px) scaleY(1.025); }
+}
+
+.anim-breathe { animation: koto-breathe 3.2s ease-in-out infinite; }
+.anim-sleep { animation: koto-sleep-breathe 4.4s ease-in-out infinite; }
+.anim-joy { animation: koto-joy 0.65s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+.anim-purr { animation: koto-purr 0.28s ease-in-out infinite; }
+.anim-ear { animation: koto-ear-wiggle 0.9s ease-in-out infinite; }
+.anim-walk { animation: koto-walk 1.15s ease-in-out infinite; }
+.anim-stretch { animation: koto-stretch 2.2s ease-in-out infinite; }
+.anim-speak { animation: koto-speak 0.42s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-breathe, .anim-sleep, .anim-joy, .anim-purr, .anim-ear, .anim-walk, .anim-stretch, .anim-speak {
+    animation: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

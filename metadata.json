@@ -1,0 +1,6 @@
+{
+  "name": "Koto — AI Companion",
+  "description": "Интерактивный ИИ-компаньон Koto с живым анимированным маскотом, плавающим режимом и готовым к сборке Android-проектом для GitHub Actions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
