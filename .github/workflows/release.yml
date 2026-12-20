@@ -32,6 +32,11 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Install Android API 35 & Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
       - name: Cache & setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -52,8 +57,11 @@ jobs:
             echo "keystore_path=${RUNNER_TEMP}/release.jks" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "No signing secrets configured — falling back to unsigned release / debug APK."
+            echo "No signing secrets configured — falling back to debug APK."
           fi
+
+      - name: Verify Gradle dependencies
+        run: ./gradlew :app:dependencies --configuration debugCompileClasspath --console=plain
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace

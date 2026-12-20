@@ -1,8 +1,25 @@
+# Web preview / Node
 node_modules/
-build/
 dist/
 coverage/
-.DS_Store
-*.log
 .env*
 !.env.example
+
+# Android / Gradle
+*.iml
+.gradle/
+/local.properties
+/.idea/
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# OS & logs
+.DS_Store
+*.log
