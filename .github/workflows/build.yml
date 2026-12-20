@@ -54,12 +54,19 @@ jobs:
         run: ./gradlew :app:dependencies --configuration debugCompileClasspath --console=plain
 
       - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee /tmp/gradle-test.log
 
       - name: Print failed unit test details
         if: failure()
         run: |
+          if [ -f /tmp/gradle-test.log ]; then
+            echo "=== Gradle Error Summary ==="
+            grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED' /tmp/gradle-test.log | head -n 80 || true
+          fi
           if [ -d app/build/test-results/testDebugUnitTest ]; then
+            echo "=== Failed Test Cases ==="
             grep -rnE '<testcase|<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
           fi
 

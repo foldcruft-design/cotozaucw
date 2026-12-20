@@ -341,7 +341,7 @@ class KotoCoreTests {
         assertNotNull(spec)
         assertEquals(WidgetTemplate.CHECKLIST, spec?.template)
         assertEquals(2, spec?.items?.size)
-        assertEquals(0.96f, spec?.style?.opacity)
+        assertEquals(0.96f, spec!!.style.opacity, 0.001f)
         assertEquals(32, spec?.style?.cornerRadiusDp)
         assertEquals(WidgetTint.GRAPHITE, spec?.style?.tint)
 

@@ -261,7 +261,7 @@ interface WidgetDao {
     suspend fun deleteById(id: Long)
 
     @Query("UPDATE widgets SET isPinned = :pinned, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long = System.currentTimeMillis())
+    suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long)
 }
 
 @Database(
