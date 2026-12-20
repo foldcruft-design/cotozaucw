@@ -101,9 +101,11 @@ class AiProviderClient {
                 }
             }
         } catch (e: IOException) {
-            Result.failure(IOException("Нет соединения с сервером: ${e.message ?: "проверьте интернет"}"))
+            val safeMsg = ConversationHistoryBuilder.redactSensitiveParams(e.message ?: "проверьте интернет")
+            Result.failure(IOException("Нет соединения с сервером: $safeMsg"))
         } catch (e: Exception) {
-            Result.failure(e)
+            val safeMsg = ConversationHistoryBuilder.redactSensitiveParams(e.message ?: "ошибка")
+            Result.failure(IOException(safeMsg))
         }
     }
 
@@ -154,7 +156,8 @@ class AiProviderClient {
                 params = params
             )
         } catch (e: Exception) {
-            emit(AiStreamEvent.Failed("Ошибка формирования запроса: ${e.message}"))
+            val safeMsg = ConversationHistoryBuilder.redactSensitiveParams(e.message ?: "неверный запрос")
+            emit(AiStreamEvent.Failed("Ошибка формирования запроса: $safeMsg"))
             return@flow
         }
 
@@ -195,9 +198,11 @@ class AiProviderClient {
                 emit(AiStreamEvent.Completed)
             }
         } catch (e: IOException) {
-            emit(AiStreamEvent.Failed("Ошибка сети: проверьте интернет-соединение (${e.message ?: "timeout"})"))
+            val safeMsg = ConversationHistoryBuilder.redactSensitiveParams(e.message ?: "timeout")
+            emit(AiStreamEvent.Failed("Ошибка сети: проверьте интернет-соединение ($safeMsg)"))
         } catch (e: Exception) {
-            emit(AiStreamEvent.Failed("Непредвиденная ошибка: ${e.message ?: "unknown"}"))
+            val safeMsg = ConversationHistoryBuilder.redactSensitiveParams(e.message ?: "unknown")
+            emit(AiStreamEvent.Failed("Непредвиденная ошибка: $safeMsg"))
         }
     }.flowOn(Dispatchers.IO)
 
@@ -210,46 +215,17 @@ class AiProviderClient {
         messages: List<PromptMessage>,
         params: GenerationParams
     ): Request {
+        val payload = AiRequestPayloadBuilder.buildPayload(
+            format = provider.apiFormat,
+            model = model,
+            systemInstruction = systemInstruction,
+            messages = messages,
+            params = params
+        )
+        val body = payload.toString().toRequestBody(mediaType)
+
         return when (provider.apiFormat) {
             ApiFormat.OPENAI_COMPATIBLE -> {
-                val payload = buildJsonObject {
-                    put("model", model)
-                    put("stream", true)
-                    put("temperature", params.temperature)
-                    put("top_p", params.topP)
-                    put("max_tokens", params.maxTokens)
-                    putJsonArray("messages") {
-                        if (systemInstruction.isNotBlank()) {
-                            add(buildJsonObject {
-                                put("role", "system")
-                                put("content", systemInstruction)
-                            })
-                        }
-                        messages.forEach { msg ->
-                            add(buildJsonObject {
-                                put("role", msg.role)
-                                if (msg.attachments.isEmpty()) {
-                                    put("content", msg.text)
-                                } else {
-                                    putJsonArray("content") {
-                                        add(buildJsonObject {
-                                            put("type", "text")
-                                            put("text", msg.text)
-                                        })
-                                        msg.attachments.filter { it.mimeType.startsWith("image/") }.forEach { att ->
-                                            add(buildJsonObject {
-                                                put("type", "image_url")
-                                                putJsonObject("image_url") {
-                                                    put("url", "data:${att.mimeType};base64,${att.base64Data}")
-                                                }
-                                            })
-                                        }
-                                    }
-                                }
-                            })
-                        }
-                    }
-                }
                 Request.Builder()
                     .url("$cleanBase/chat/completions")
                     .header("Accept", "text/event-stream")
@@ -260,96 +236,26 @@ class AiProviderClient {
                             header("X-Title", "Koto AI Companion")
                         }
                     }
-                    .post(payload.toString().toRequestBody(mediaType))
+                    .post(body)
                     .build()
             }
 
             ApiFormat.GOOGLE_GEMINI -> {
                 val modelPath = if (model.startsWith("models/")) model else "models/$model"
-                val payload = buildJsonObject {
-                    if (systemInstruction.isNotBlank()) {
-                        putJsonObject("systemInstruction") {
-                            putJsonArray("parts") {
-                                add(buildJsonObject { put("text", systemInstruction) })
-                            }
-                        }
-                    }
-                    putJsonArray("contents") {
-                        messages.forEach { msg ->
-                            val geminiRole = if (msg.role == "assistant") "model" else "user"
-                            add(buildJsonObject {
-                                put("role", geminiRole)
-                                putJsonArray("parts") {
-                                    add(buildJsonObject { put("text", msg.text) })
-                                    msg.attachments.forEach { att ->
-                                        add(buildJsonObject {
-                                            putJsonObject("inlineData") {
-                                                put("mimeType", att.mimeType)
-                                                put("data", att.base64Data)
-                                            }
-                                        })
-                                    }
-                                }
-                            })
-                        }
-                    }
-                    putJsonObject("generationConfig") {
-                        put("temperature", params.temperature)
-                        put("topP", params.topP)
-                        put("maxOutputTokens", params.maxTokens)
-                    }
-                }
                 Request.Builder()
                     .url("$cleanBase/$modelPath:streamGenerateContent?alt=sse&key=$apiKey")
                     .header("Accept", "text/event-stream")
-                    .post(payload.toString().toRequestBody(mediaType))
+                    .post(body)
                     .build()
             }
 
             ApiFormat.ANTHROPIC_MESSAGES -> {
-                val payload = buildJsonObject {
-                    put("model", model)
-                    put("max_tokens", params.maxTokens)
-                    put("temperature", params.temperature.coerceIn(0f, 1f))
-                    put("stream", true)
-                    if (systemInstruction.isNotBlank()) {
-                        put("system", systemInstruction)
-                    }
-                    putJsonArray("messages") {
-                        messages.forEach { msg ->
-                            val role = if (msg.role == "assistant") "assistant" else "user"
-                            add(buildJsonObject {
-                                put("role", role)
-                                if (msg.attachments.isEmpty()) {
-                                    put("content", msg.text)
-                                } else {
-                                    putJsonArray("content") {
-                                        msg.attachments.filter { it.mimeType.startsWith("image/") }.forEach { att ->
-                                            add(buildJsonObject {
-                                                put("type", "image")
-                                                putJsonObject("source") {
-                                                    put("type", "base64")
-                                                    put("media_type", att.mimeType)
-                                                    put("data", att.base64Data)
-                                                }
-                                            })
-                                        }
-                                        add(buildJsonObject {
-                                            put("type", "text")
-                                            put("text", msg.text)
-                                        })
-                                    }
-                                }
-                            })
-                        }
-                    }
-                }
                 Request.Builder()
                     .url("$cleanBase/messages")
                     .header("x-api-key", apiKey)
                     .header("anthropic-version", ANTHROPIC_VERSION)
                     .header("Accept", "text/event-stream")
-                    .post(payload.toString().toRequestBody(mediaType))
+                    .post(body)
                     .build()
             }
         }
@@ -388,7 +294,7 @@ class AiProviderClient {
             }
         }.getOrNull()
 
-        return when (code) {
+        val rawFormatted = when (code) {
             401 -> "Неверный API-ключ или доступ отклонён (HTTP 401). ${serverMsg.orEmpty()}".trim()
             403 -> "Доступ запрещён (HTTP 403). Проверьте права ключа. ${serverMsg.orEmpty()}".trim()
             404 -> "Модель или адрес API не найдены (HTTP 404). ${serverMsg.orEmpty()}".trim()
@@ -399,10 +305,143 @@ class AiProviderClient {
             in 500..599 -> "Временная ошибка сервера провайдера (HTTP $code). ${serverMsg.orEmpty()}".trim()
             else -> "Ошибка API (HTTP $code). ${serverMsg ?: body.take(180)}".trim()
         }
+        return ConversationHistoryBuilder.redactSensitiveParams(rawFormatted)
     }
 
     companion object {
         const val ANTHROPIC_VERSION = "2023-06-01"
+    }
+}
+
+object AiRequestPayloadBuilder {
+    fun buildPayload(
+        format: ApiFormat,
+        model: String,
+        systemInstruction: String,
+        messages: List<PromptMessage>,
+        params: GenerationParams
+    ): JsonObject {
+        val validMessages = when (val result = ConversationHistoryBuilder.validateForProvider(format, messages)) {
+            is HistoryValidationResult.Valid -> result.messages
+            is HistoryValidationResult.Invalid -> throw IllegalArgumentException(result.reason)
+        }
+
+        return when (format) {
+            ApiFormat.OPENAI_COMPATIBLE -> buildJsonObject {
+                put("model", model)
+                put("stream", true)
+                put("temperature", params.temperature)
+                put("top_p", params.topP)
+                put("max_tokens", params.maxTokens)
+                putJsonArray("messages") {
+                    if (systemInstruction.isNotBlank()) {
+                        add(buildJsonObject {
+                            put("role", "system")
+                            put("content", systemInstruction)
+                        })
+                    }
+                    validMessages.forEach { msg ->
+                        add(buildJsonObject {
+                            put("role", msg.role)
+                            if (msg.attachments.isEmpty()) {
+                                put("content", msg.text)
+                            } else {
+                                putJsonArray("content") {
+                                    add(buildJsonObject {
+                                        put("type", "text")
+                                        put("text", msg.text)
+                                    })
+                                    msg.attachments.filter { it.mimeType.startsWith("image/") }.forEach { att ->
+                                        add(buildJsonObject {
+                                            put("type", "image_url")
+                                            putJsonObject("image_url") {
+                                                put("url", "data:${att.mimeType};base64,${att.base64Data}")
+                                            }
+                                        })
+                                    }
+                                }
+                            }
+                        })
+                    }
+                }
+            }
+
+            ApiFormat.GOOGLE_GEMINI -> buildJsonObject {
+                if (systemInstruction.isNotBlank()) {
+                    putJsonObject("systemInstruction") {
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", systemInstruction) })
+                        }
+                    }
+                }
+                putJsonArray("contents") {
+                    validMessages.forEach { msg ->
+                        val geminiRole = if (msg.role == "assistant") "model" else "user"
+                        add(buildJsonObject {
+                            put("role", geminiRole)
+                            putJsonArray("parts") {
+                                if (msg.text.isNotEmpty()) {
+                                    add(buildJsonObject { put("text", msg.text) })
+                                }
+                                msg.attachments.forEach { att ->
+                                    add(buildJsonObject {
+                                        putJsonObject("inlineData") {
+                                            put("mimeType", att.mimeType)
+                                            put("data", att.base64Data)
+                                        }
+                                    })
+                                }
+                            }
+                        })
+                    }
+                }
+                putJsonObject("generationConfig") {
+                    put("temperature", params.temperature)
+                    put("topP", params.topP)
+                    put("maxOutputTokens", params.maxTokens)
+                }
+            }
+
+            ApiFormat.ANTHROPIC_MESSAGES -> buildJsonObject {
+                put("model", model)
+                put("max_tokens", params.maxTokens)
+                put("temperature", params.temperature.coerceIn(0f, 1f))
+                put("stream", true)
+                if (systemInstruction.isNotBlank()) {
+                    put("system", systemInstruction)
+                }
+                putJsonArray("messages") {
+                    validMessages.forEach { msg ->
+                        val role = if (msg.role == "assistant") "assistant" else "user"
+                        add(buildJsonObject {
+                            put("role", role)
+                            if (msg.attachments.isEmpty()) {
+                                put("content", msg.text)
+                            } else {
+                                putJsonArray("content") {
+                                    msg.attachments.filter { it.mimeType.startsWith("image/") }.forEach { att ->
+                                        add(buildJsonObject {
+                                            put("type", "image")
+                                            putJsonObject("source") {
+                                                put("type", "base64")
+                                                put("media_type", att.mimeType)
+                                                put("data", att.base64Data)
+                                            }
+                                        })
+                                    }
+                                    if (msg.text.isNotEmpty()) {
+                                        add(buildJsonObject {
+                                            put("type", "text")
+                                            put("text", msg.text)
+                                        })
+                                    }
+                                }
+                            }
+                        })
+                    }
+                }
+            }
+        }
     }
 }
 

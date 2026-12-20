@@ -273,6 +273,7 @@ fun ChatScreen(
     val g = LocalKotoGlass.current
     val messages by vm.currentMessages.collectAsState()
     val isStreaming by vm.isStreaming.collectAsState()
+    val streamingText by vm.streamingText.collectAsState()
     val isSpeaking by vm.voiceEngine.isSpeaking.collectAsState()
     val isListening by vm.voiceEngine.isListening.collectAsState()
     val voiceSettings by vm.voiceSettings.collectAsState()
@@ -435,7 +436,7 @@ fun ChatScreen(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && streamingText == null) {
                 item {
                     KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
                         Text("Напишите задачу или вопрос", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
@@ -450,6 +451,7 @@ fun ChatScreen(
             }
             items(messages, key = { it.id }) { msg ->
                 val isUser = msg.role == "user"
+                val isErrorMsg = msg.isError || msg.messageKind == com.koto.companion.data.ai.MessageKind.ERROR
                 AnimatedVisibility(visible = true, enter = fadeIn()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -467,9 +469,13 @@ fun ChatScreen(
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 Text(
-                                    text = msg.content.ifEmpty { if (isStreaming) "Думаю…" else "" },
+                                    text = msg.content,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isUser) g.buttonPrimaryFg else g.textPrimary
+                                    color = when {
+                                        isUser -> g.buttonPrimaryFg
+                                        isErrorMsg -> g.danger
+                                        else -> g.textPrimary
+                                    }
                                 )
                                 msg.attachmentName?.let { att ->
                                     Spacer(Modifier.height(4.dp))
@@ -479,6 +485,33 @@ fun ChatScreen(
                                         color = if (isUser) g.buttonPrimaryFg.copy(alpha = 0.72f) else g.oliveAccent
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            streamingText?.let { live ->
+                item(key = "streaming_draft") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Start
+                    ) {
+                        Surface(
+                            modifier = Modifier.widthIn(max = 310.dp),
+                            shape = RoundedCornerShape(
+                                topStart = 20.dp,
+                                topEnd = 20.dp,
+                                bottomStart = 6.dp,
+                                bottomEnd = 20.dp
+                            ),
+                            color = g.glassSurfaceStrong
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = live.ifEmpty { "Думаю…" },
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (live.isEmpty()) g.textSecondary else g.textPrimary
+                                )
                             }
                         }
                     }

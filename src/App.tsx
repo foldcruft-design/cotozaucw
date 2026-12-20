@@ -69,11 +69,46 @@ interface AgentRunRecord {
   undone?: boolean;
 }
 
+type ChatMsgKind = 'chat' | 'error' | 'system_notice' | 'agent_report';
+
 interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   provider?: string;
+  kind?: ChatMsgKind;
+}
+
+function buildValidatedRequestHistory(
+  uiMessages: ChatMsg[],
+  currentPrompt: string,
+  maxTurns = 18
+): Array<{ role: 'user' | 'assistant'; text: string }> {
+  const cleaned: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  for (const m of [...uiMessages, { id: 'current', role: 'user' as const, text: currentPrompt, kind: 'chat' as const }]) {
+    if ((m.kind ?? 'chat') !== 'chat') continue;
+    const text = m.text.trim();
+    if (!text) continue;
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && prev.role === m.role && prev.text === text) continue;
+    cleaned.push({ role: m.role, text });
+  }
+  const windowed = cleaned.length > maxTurns ? cleaned.slice(-maxTurns) : cleaned;
+  const merged: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  for (const m of windowed) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === m.role) {
+      prev.text = `${prev.text}\n\n${m.text}`;
+    } else {
+      merged.push({ ...m });
+    }
+  }
+  const firstUser = merged.findIndex((m) => m.role === 'user');
+  const trimmed = firstUser === -1 ? [] : merged.slice(firstUser);
+  while (trimmed.length > 0 && trimmed[trimmed.length - 1].role !== 'user') {
+    trimmed.pop();
+  }
+  return trimmed;
 }
 
 interface SpeechRecognitionLike {
@@ -203,6 +238,7 @@ export default function App() {
       role: 'assistant',
       text: 'Привет, я Koto. Запустите меня на рабочем столе, погладьте или попросите создать задачу, заметку или таймер — я покажу план действий по шагам.',
       provider: 'Koto',
+      kind: 'system_notice',
     },
   ]);
 
@@ -469,7 +505,10 @@ export default function App() {
         ...prev.slice(0, 19),
       ]);
       const reply = `Готово: ${runSummary}.`;
-      setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', text: reply, provider: 'Koto' }]);
+      setMessages((prev) => [
+        ...prev,
+        { id: `a_${Date.now()}`, role: 'assistant', text: reply, provider: 'Koto', kind: 'agent_report' },
+      ]);
       speakText(reply);
       flashMascot('joy', 1600);
     }
@@ -501,6 +540,11 @@ export default function App() {
 
     if (sessionKey) {
       try {
+        const requestHistory = buildValidatedRequestHistory(messages, prompt);
+        if (requestHistory.length === 0 || requestHistory[requestHistory.length - 1].role !== 'user') {
+          throw new Error('Некорректный порядок сообщений в запросе.');
+        }
+
         const consented = shareMemoryWithAi
           ? memory.filter((m) => m.enabledForAi).map((m) => `${m.key}: ${m.value}`).join('; ')
           : '';
@@ -516,13 +560,16 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: sysPrompt }] },
-              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              contents: requestHistory.map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.text }],
+              })),
               generationConfig: { temperature, maxOutputTokens: maxTokens, topP },
             }),
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          answer = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? 'Пустой ответ.';
+          answer = (data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '').trim();
         } else if (activeProvider.id === 'anthropic') {
           const res = await fetch(`${baseUrl}/messages`, {
             method: 'POST',
@@ -536,12 +583,12 @@ export default function App() {
               max_tokens: maxTokens,
               temperature,
               system: sysPrompt,
-              messages: [{ role: 'user', content: prompt }],
+              messages: requestHistory.map((m) => ({ role: m.role, content: m.text })),
             }),
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          answer = data?.content?.[0]?.text ?? 'Пустой ответ.';
+          answer = (data?.content?.[0]?.text ?? '').trim();
         } else {
           const res = await fetch(`${baseUrl}/chat/completions`, {
             method: 'POST',
@@ -556,24 +603,32 @@ export default function App() {
               top_p: topP,
               messages: [
                 { role: 'system', content: sysPrompt },
-                { role: 'user', content: prompt },
+                ...requestHistory.map((m) => ({ role: m.role, content: m.text })),
               ],
             }),
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          answer = data?.choices?.[0]?.message?.content ?? 'Пустой ответ.';
+          answer = (data?.choices?.[0]?.message?.content ?? '').trim();
         }
 
-        setMessages((prev) => [
-          ...prev,
-          { id: `a_${Date.now()}`, role: 'assistant', text: answer, provider: activeProvider.name },
-        ]);
-        speakText(answer);
-        flashMascot('joy', 1500);
+        if (answer) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `a_${Date.now()}`, role: 'assistant', text: answer, provider: activeProvider.name, kind: 'chat' },
+          ]);
+          speakText(answer);
+          flashMascot('joy', 1500);
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            { id: `a_${Date.now()}`, role: 'assistant', text: 'Провайдер вернул пустой ответ.', provider: activeProvider.name, kind: 'error' },
+          ]);
+          flashMascot('confused', 1500);
+        }
       } catch (err) {
         const msg = `Ошибка обращения к ${activeProvider.name}: ${err instanceof Error ? err.message : 'проверьте ключ и CORS'}.`;
-        setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', text: msg, provider: activeProvider.name }]);
+        setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', text: msg, provider: activeProvider.name, kind: 'error' }]);
         flashMascot('sad', 1800);
       } finally {
         setChatBusy(false);
@@ -585,7 +640,7 @@ export default function App() {
       `Понял! Чтобы Koto отвечал через ${activeProvider.name}, откройте «Провайдеры» и введите временный ключ сессии. ` +
       `Офлайн уже работают команды: «задача …», «заметка …», «таймер 10 мин» и «удали файл …» (с подтверждением).`;
     window.setTimeout(() => {
-      setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', text: offlineReply, provider: 'Koto' }]);
+      setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: 'assistant', text: offlineReply, provider: 'Koto', kind: 'system_notice' }]);
       speakText(offlineReply);
       flashMascot('curious', 1500);
       setChatBusy(false);

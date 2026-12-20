@@ -1,6 +1,10 @@
 package com.koto.companion.data.repository
 
 import com.koto.companion.data.ai.AiProviderClient
+import com.koto.companion.data.ai.ConversationHistoryBuilder
+import com.koto.companion.data.ai.HistoryMessage
+import com.koto.companion.data.ai.HistoryValidationResult
+import com.koto.companion.data.ai.MessageKind
 import com.koto.companion.data.local.ConversationEntity
 import com.koto.companion.data.local.HiddenFileEntity
 import com.koto.companion.data.local.KotoDatabase
@@ -15,9 +19,9 @@ import com.koto.companion.domain.model.AiStreamEvent
 import com.koto.companion.domain.model.ChatAttachment
 import com.koto.companion.domain.model.GenerationParams
 import com.koto.companion.domain.model.PrivacySettings
-import com.koto.companion.domain.model.PromptMessage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -55,7 +59,9 @@ class KotoRepository(
         content: String,
         providerName: String = "",
         modelName: String = "",
-        attachmentName: String? = null
+        attachmentName: String? = null,
+        messageKind: String = MessageKind.CHAT,
+        isError: Boolean = false
     ): Long {
         val id = db.messageDao().insert(
             MessageEntity(
@@ -64,10 +70,12 @@ class KotoRepository(
                 content = content,
                 providerName = providerName,
                 modelName = modelName,
-                attachmentName = attachmentName
+                attachmentName = attachmentName,
+                messageKind = messageKind,
+                isError = isError
             )
         )
-        if (role == "user") {
+        if (role == "user" && messageKind == MessageKind.CHAT) {
             db.conversationDao().updateMeta(
                 id = conversationId,
                 title = content.take(44).ifBlank { "Сообщение с вложением" },
@@ -79,6 +87,14 @@ class KotoRepository(
 
     suspend fun updateMessageContent(id: Long, content: String) {
         db.messageDao().updateContent(id, content)
+    }
+
+    suspend fun updateMessageAsError(id: Long, content: String) {
+        db.messageDao().updateState(id, content, MessageKind.ERROR, true)
+    }
+
+    suspend fun deleteMessage(id: Long) {
+        db.messageDao().deleteById(id)
     }
 
     suspend fun deleteConversation(id: Long) {
@@ -123,31 +139,50 @@ class KotoRepository(
         provider: AiProviderType,
         conversationId: Long,
         attachments: List<ChatAttachment>,
-        privacy: PrivacySettings
+        privacy: PrivacySettings,
+        excludeMessageIds: Set<Long> = emptySet()
     ): Flow<AiStreamEvent> {
         val apiKey = keystoreVault.getApiKey(provider)
         val baseUrl = settingsStore.observeProviderBaseUrl(provider).first()
         val model = settingsStore.observeProviderModel(provider).first()
         val params: GenerationParams = settingsStore.observeGenerationParams(provider).first()
-        val history = db.messageDao().getForConversation(conversationId).takeLast(18)
 
-        val promptMessages = history.mapIndexed { idx, msg ->
-            PromptMessage(
+        val rawHistory = db.messageDao().getForConversation(conversationId)
+        val projected = rawHistory.map { msg ->
+            HistoryMessage(
+                id = msg.id,
                 role = msg.role,
-                text = msg.content,
-                attachments = if (idx == history.lastIndex && msg.role == "user") attachments else emptyList()
+                content = msg.content,
+                timestamp = msg.timestamp,
+                messageKind = msg.messageKind,
+                isError = msg.isError
             )
         }
-        val sys = buildSystemPromptWithConsent(privacy)
-        return aiClient.streamChat(
-            provider = provider,
-            apiKey = apiKey,
-            baseUrl = baseUrl,
-            model = model,
-            systemInstruction = sys,
-            messages = promptMessages,
-            params = params
+
+        val requestMessages = ConversationHistoryBuilder.buildRequestMessages(
+            uiMessages = projected,
+            currentAttachments = attachments,
+            maxTurns = ConversationHistoryBuilder.DEFAULT_MAX_TURNS,
+            excludeMessageIds = excludeMessageIds
         )
+
+        when (val validation = ConversationHistoryBuilder.validateForProvider(provider.apiFormat, requestMessages)) {
+            is HistoryValidationResult.Invalid -> {
+                return flowOf(AiStreamEvent.Failed(validation.reason))
+            }
+            is HistoryValidationResult.Valid -> {
+                val sys = buildSystemPromptWithConsent(privacy)
+                return aiClient.streamChat(
+                    provider = provider,
+                    apiKey = apiKey,
+                    baseUrl = baseUrl,
+                    model = model,
+                    systemInstruction = sys,
+                    messages = validation.messages,
+                    params = params
+                )
+            }
+        }
     }
 }
 

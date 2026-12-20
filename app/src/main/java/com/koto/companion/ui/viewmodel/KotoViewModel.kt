@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.koto.companion.KotoApplication
+import com.koto.companion.data.ai.MessageKind
 import com.koto.companion.data.local.AgentRunEntity
 import com.koto.companion.data.local.ConversationEntity
 import com.koto.companion.data.local.HiddenFileEntity
@@ -101,6 +102,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     private val _isStreaming = MutableStateFlow(false)
     val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
+    private val _streamingText = MutableStateFlow<String?>(null)
+    val streamingText: StateFlow<String?> = _streamingText.asStateFlow()
+
     private val _chatError = MutableStateFlow<String?>(null)
     val chatError: StateFlow<String?> = _chatError.asStateFlow()
 
@@ -130,6 +134,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
 
     private var streamJob: Job? = null
     private var reactResetJob: Job? = null
+    private var lastStreamMeta: Triple<Long, String, String>? = null
+    private val streamingBuffer = StringBuilder()
 
     init {
         viewModelScope.launch { voiceSettings.collect { voiceEngine.applySettings(it) } }
@@ -209,8 +215,11 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startNewConversation() {
+        stopStreaming()
         viewModelScope.launch {
             _currentConversationId.value = repo.createConversation("Новый диалог")
+            _chatError.value = null
+            _streamingText.value = null
             agentEngine.clearSummary()
             setMascotState(MascotState.CURIOUS, 1400)
         }
@@ -241,10 +250,11 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         val text = rawText.trim()
         val att = _pendingAttachment.value
         if (text.isEmpty() && att == null) return
+        if (_isStreaming.value) return
 
         _chatError.value = null
         viewModelScope.launch {
-            val convId = _currentConversationId.value ?: repo.createConversation(text.take(36)).also {
+            val convId = _currentConversationId.value ?: repo.createConversation(text.take(36).ifEmpty { "Новый диалог" }).also {
                 _currentConversationId.value = it
             }
             val provider = activeProvider.value
@@ -253,7 +263,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 conversationId = convId,
                 role = "user",
                 content = text.ifEmpty { "Проанализируй вложение: ${att?.displayName}" },
-                attachmentName = att?.displayName
+                attachmentName = att?.displayName,
+                messageKind = MessageKind.CHAT,
+                isError = false
             )
             _pendingAttachment.value = null
 
@@ -269,26 +281,22 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                         role = "assistant",
                         content = snap.summary,
                         providerName = "Агент Koto",
-                        modelName = "${snap.steps.size} шаг."
+                        modelName = "${snap.steps.size} шаг.",
+                        messageKind = MessageKind.AGENT_REPORT,
+                        isError = snap.error != null
                     )
                     if (voiceSettings.value.ttsEnabled) voiceEngine.speak(snap.summary)
                     return@launch
                 }
             }
 
-            // Standard streaming AI reply
+            // Standard streaming AI reply — NEVER insert an empty assistant row into Room before sending!
             _isStreaming.value = true
+            streamingBuffer.clear()
+            _streamingText.value = ""
+            lastStreamMeta = Triple(convId, provider.displayName, model)
             setMascotState(MascotState.THINKING)
 
-            val assistantMsgId = repo.saveMessage(
-                conversationId = convId,
-                role = "assistant",
-                content = "",
-                providerName = provider.displayName,
-                modelName = model
-            )
-
-            val accumulated = StringBuilder()
             streamJob?.cancel()
             streamJob = viewModelScope.launch {
                 repo.streamReply(
@@ -299,24 +307,66 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 ).collect { event ->
                     when (event) {
                         is AiStreamEvent.Delta -> {
-                            accumulated.append(event.text)
-                            repo.updateMessageContent(assistantMsgId, accumulated.toString())
+                            if (event.text.isNotEmpty()) {
+                                streamingBuffer.append(event.text)
+                                _streamingText.value = streamingBuffer.toString()
+                            }
                         }
                         is AiStreamEvent.Completed -> {
+                            val finalReply = streamingBuffer.toString().trim()
+                            streamingBuffer.clear()
+                            _streamingText.value = null
                             _isStreaming.value = false
-                            setMascotState(MascotState.JOY, 1600)
-                            val finalReply = accumulated.toString()
-                            if (voiceSettings.value.ttsEnabled && finalReply.isNotBlank()) {
-                                voiceEngine.speak(finalReply)
+                            lastStreamMeta = null
+
+                            if (finalReply.isNotEmpty()) {
+                                repo.saveMessage(
+                                    conversationId = convId,
+                                    role = "assistant",
+                                    content = finalReply,
+                                    providerName = provider.displayName,
+                                    modelName = model,
+                                    messageKind = MessageKind.CHAT,
+                                    isError = false
+                                )
+                                setMascotState(MascotState.JOY, 1600)
+                                if (voiceSettings.value.ttsEnabled) {
+                                    voiceEngine.speak(finalReply)
+                                }
+                            } else {
+                                _chatError.value = "Провайдер вернул пустой ответ."
+                                setMascotState(MascotState.CONFUSED, 2000)
                             }
                         }
                         is AiStreamEvent.Failed -> {
+                            val partial = streamingBuffer.toString().trim()
+                            streamingBuffer.clear()
+                            _streamingText.value = null
                             _isStreaming.value = false
+                            lastStreamMeta = null
                             _chatError.value = event.message
                             setMascotState(MascotState.CONFUSED, 2200)
-                            if (accumulated.isEmpty()) {
-                                repo.updateMessageContent(assistantMsgId, event.message)
+
+                            if (partial.isNotEmpty()) {
+                                repo.saveMessage(
+                                    conversationId = convId,
+                                    role = "assistant",
+                                    content = partial,
+                                    providerName = provider.displayName,
+                                    modelName = model,
+                                    messageKind = MessageKind.CHAT,
+                                    isError = false
+                                )
                             }
+                            repo.saveMessage(
+                                conversationId = convId,
+                                role = "assistant",
+                                content = event.message,
+                                providerName = provider.displayName,
+                                modelName = model,
+                                messageKind = MessageKind.ERROR,
+                                isError = true
+                            )
                         }
                     }
                 }
@@ -339,7 +389,25 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun stopStreaming() {
         streamJob?.cancel()
         agentEngine.stopCurrentTask()
+        val partial = streamingBuffer.toString().trim()
+        val meta = lastStreamMeta
+        streamingBuffer.clear()
+        _streamingText.value = null
         _isStreaming.value = false
+        lastStreamMeta = null
+        if (partial.isNotEmpty() && meta != null) {
+            viewModelScope.launch {
+                repo.saveMessage(
+                    conversationId = meta.first,
+                    role = "assistant",
+                    content = partial,
+                    providerName = meta.second,
+                    modelName = meta.third,
+                    messageKind = MessageKind.CHAT,
+                    isError = false
+                )
+            }
+        }
         setMascotState(MascotState.IDLE_BREATHING)
     }
 

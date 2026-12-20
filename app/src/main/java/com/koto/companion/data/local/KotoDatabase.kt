@@ -12,6 +12,9 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.koto.companion.data.ai.MessageKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -32,7 +35,9 @@ data class MessageEntity(
     val providerName: String = "",
     val modelName: String = "",
     val attachmentName: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val messageKind: String = MessageKind.CHAT,
+    val isError: Boolean = false
 )
 
 @Serializable
@@ -106,10 +111,10 @@ interface ConversationDao {
 
 @Dao
 interface MessageDao {
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC, id ASC")
     fun observeForConversation(conversationId: Long): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC, id ASC")
     suspend fun getForConversation(conversationId: Long): List<MessageEntity>
 
     @Insert
@@ -117,6 +122,12 @@ interface MessageDao {
 
     @Query("UPDATE messages SET content = :content WHERE id = :id")
     suspend fun updateContent(id: Long, content: String)
+
+    @Query("UPDATE messages SET content = :content, messageKind = :kind, isError = :isError WHERE id = :id")
+    suspend fun updateState(id: Long, content: String, kind: String, isError: Boolean)
+
+    @Query("DELETE FROM messages WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteForConversation(conversationId: Long)
@@ -231,7 +242,7 @@ interface AgentRunDao {
         HiddenFileEntity::class,
         AgentRunEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -247,13 +258,24 @@ abstract class KotoDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: KotoDatabase? = null
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN messageKind TEXT NOT NULL DEFAULT 'chat'")
+                db.execSQL("ALTER TABLE messages ADD COLUMN isError INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): KotoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     KotoDatabase::class.java,
                     "koto_companion.db"
-                ).fallbackToDestructiveMigration().build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_2_3)
+                    .fallbackToDestructiveMigration()
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
