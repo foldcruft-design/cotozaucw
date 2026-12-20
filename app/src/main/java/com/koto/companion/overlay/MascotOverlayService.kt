@@ -36,6 +36,7 @@ import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.voice.KotoVoiceEngine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -201,10 +202,7 @@ class MascotOverlayService : LifecycleService() {
             context = this,
             windowManager = windowManager,
             onSendCommand = { command ->
-                lifecycleScope.launch {
-                    animationController.setState(MascotState.THINKING)
-                    app.agentEngine.runGoal(command)
-                }
+                handleOverlayCommand(app, command)
             },
             onMicClick = { onResult ->
                 if (lastDecision.soundAllowed) {
@@ -212,8 +210,10 @@ class MascotOverlayService : LifecycleService() {
                 }
             },
             onCancelAgent = {
+                overlayStreamJob?.cancel()
                 app.agentEngine.stopCurrentTask()
                 app.localInferenceEngine.stopGeneration()
+                chatWindow.setGenerating(false)
                 animationController.setState(MascotState.CONFUSED, 1.4f)
             },
             onApproveStep = { app.agentEngine.approveConfirmation() },
@@ -245,6 +245,12 @@ class MascotOverlayService : LifecycleService() {
             onClose = {
                 movementController.paused = false
                 animationController.setState(MascotState.IDLE_BREATHING)
+            },
+            onSpeak = { txt ->
+                if (lastDecision.soundAllowed) voiceEngine.speak(txt)
+            },
+            onRegenerate = { prompt ->
+                handleOverlayCommand(app, prompt, isRegenerate = true)
             }
         )
 
@@ -262,7 +268,7 @@ class MascotOverlayService : LifecycleService() {
                     movementController.paused = true
                     animationController.setState(MascotState.CURIOUS, 1.8f)
                     val rt = app.localInferenceEngine.state.value
-                    val label = if (rt.loadedModelName.isNotBlank()) "${rt.loadedModelName} · ${rt.statusNote}" else rt.statusNote
+                    val label = if (rt.loadedModelName.isNotBlank()) "${rt.loadedModelName} · Локально" else rt.statusNote
                     chatWindow.show(mp.x, mp.y, mp.width, activeModelLabel = label)
                 }
             },
@@ -364,6 +370,180 @@ class MascotOverlayService : LifecycleService() {
         lastFrameMs = System.currentTimeMillis()
         reevaluateAdaptiveState(forcePkgCheck = true)
         scheduleAppMonitor()
+    }
+
+    private var overlayStreamJob: kotlinx.coroutines.Job? = null
+    private val overlayHistory = mutableListOf<com.koto.companion.domain.model.PromptMessage>()
+
+    private fun handleOverlayCommand(app: KotoApplication, command: String, isRegenerate: Boolean = false) {
+        val text = command.trim()
+        if (text.isEmpty()) return
+        overlayStreamJob?.cancel()
+        overlayStreamJob = lifecycleScope.launch {
+            animationController.setState(MascotState.THINKING)
+
+            // 1. Direct calculator evaluation so small local models never miss arithmetic
+            val mathRes = com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery(text)
+            if (mathRes != null) {
+                val reply = "**${mathRes.formattedValue}**\n\nКалькулятор Koto: `${mathRes.expression} = ${mathRes.formattedValue}`"
+                chatWindow.appendMessage(isUser = false, text = reply, modelLabel = "Калькулятор")
+                animationController.setState(MascotState.JOY, 1.5f)
+                if (lastDecision.soundAllowed) voiceEngine.speak(mathRes.formattedValue)
+                return@launch
+            }
+
+            // 2. Actionable agent intents
+            val l = text.lowercase()
+            val isAgent = listOf(
+                "заметка", "создай заметку", "запиши заметку", "задача", "добавь задачу",
+                "таймер", "напомни", "виджет", "чек-лист", "чеклист", "запланируй",
+                "найди файл", "создай папку", "отсортируй файлы", "проиндексируй проект",
+                "календар", "открой ", "запусти "
+            ).any { l.contains(it) }
+            if (isAgent) {
+                app.agentEngine.runGoal(text)
+                return@launch
+            }
+
+            // 3. Regular chat via SmartModelRouter (strict OFFLINE enforcement!)
+            val cfg = app.settingsStore.localAiSettingsFlow.first()
+            val provider = app.settingsStore.activeProviderFlow.first()
+            val cloudModel = app.settingsStore.observeProviderModel(provider).first()
+            val hw = app.deviceProfiler.snapshot(cfg.performanceProfile)
+            val candidates = app.localInferenceEngine.getCandidates()
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val netOk = cm?.getNetworkCapabilities(cm.activeNetwork)
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val decision = com.koto.companion.data.localai.SmartModelRouter.selectRoute(
+                prompt = text,
+                mode = cfg.routerMode,
+                downloadedModels = candidates,
+                selectedManualModelId = cfg.selectedLocalModelId.ifBlank { null },
+                safeRamBudgetMb = hw.safeModelBudgetMb,
+                allowCloudFallback = cfg.allowCloudFallback,
+                hasCloudKey = app.keystoreVault.hasApiKey(provider),
+                isNetworkConnected = netOk
+            )
+
+            if (isRegenerate) {
+                while (overlayHistory.isNotEmpty() && overlayHistory.last().role == "assistant") {
+                    overlayHistory.removeAt(overlayHistory.lastIndex)
+                }
+                if (overlayHistory.lastOrNull()?.role == "user" && overlayHistory.lastOrNull()?.text == text) {
+                    overlayHistory.removeAt(overlayHistory.lastIndex)
+                }
+            } else if (overlayHistory.lastOrNull()?.role == "user") {
+                overlayHistory.removeAt(overlayHistory.lastIndex)
+            }
+            overlayHistory.add(com.koto.companion.domain.model.PromptMessage(role = "user", text = text))
+            if (overlayHistory.size > 10) overlayHistory.removeAt(0)
+
+            val filter = com.koto.companion.data.localai.StreamingThinkingFilter(stripThinking = true)
+            val acc = StringBuilder()
+            var lastRenderMs = 0L
+            chatWindow.setGenerating(true)
+            chatWindow.updateStreamingMessage("", isFinal = false)
+
+            val (modelLabel, isLocal, flow) = when (decision) {
+                is com.koto.companion.data.localai.RoutingDecision.UseLocal -> {
+                    val spec = com.koto.companion.data.localai.LocalModelCatalog.findById(decision.modelId)
+                    val sys = com.koto.companion.data.repository.SystemPromptComposer.compose(
+                        memory = emptyList(),
+                        notes = emptyList(),
+                        tasks = emptyList(),
+                        responseStyle = cfg.responseStyle,
+                        calculatorHint = com.koto.companion.domain.math.MathEvaluator.buildCalculatorHint(text),
+                        supportsVision = spec?.supportsVision == true
+                    )
+                    chatWindow.updateRuntimeLabel("${decision.displayName} · Локально")
+                    Triple(
+                        decision.displayName,
+                        true,
+                        app.localInferenceEngine.streamLocalChat(
+                            modelId = decision.modelId,
+                            systemInstruction = sys,
+                            messages = overlayHistory.toList(),
+                            params = com.koto.companion.domain.model.GenerationParams(
+                                temperature = spec?.defaultTemperature ?: 0.7f,
+                                maxTokens = spec?.defaultMaxTokens ?: 640,
+                                topP = spec?.defaultTopP ?: 0.8f
+                            ),
+                            enableThinkingOverride = cfg.enableThinking,
+                            responseStyleOverride = cfg.responseStyle
+                        )
+                    )
+                }
+                is com.koto.companion.data.localai.RoutingDecision.UseCloud -> {
+                    val key = app.keystoreVault.getApiKey(provider)
+                    val base = app.settingsStore.observeProviderBaseUrl(provider).first()
+                    val sys = com.koto.companion.data.repository.SystemPromptComposer.compose(
+                        memory = emptyList(),
+                        notes = emptyList(),
+                        tasks = emptyList(),
+                        responseStyle = cfg.responseStyle,
+                        calculatorHint = com.koto.companion.domain.math.MathEvaluator.buildCalculatorHint(text),
+                        supportsVision = true
+                    )
+                    chatWindow.updateRuntimeLabel("${provider.displayName} · $cloudModel")
+                    Triple(
+                        cloudModel,
+                        false,
+                        app.repository.aiClient.streamChat(
+                            provider = provider,
+                            apiKey = key,
+                            baseUrl = base,
+                            model = cloudModel,
+                            systemInstruction = sys,
+                            messages = overlayHistory.toList(),
+                            params = com.koto.companion.domain.model.GenerationParams()
+                        )
+                    )
+                }
+                is com.koto.companion.data.localai.RoutingDecision.Unavailable -> {
+                    chatWindow.setGenerating(false)
+                    chatWindow.updateStreamingMessage(decision.reason, isFinal = true)
+                    animationController.setState(MascotState.CONFUSED, 1.8f)
+                    return@launch
+                }
+            }
+
+            flow.collect { ev ->
+                when (ev) {
+                    is com.koto.companion.domain.model.AiStreamEvent.Delta -> {
+                        val vis = filter.feed(ev.text)
+                        if (vis.isNotEmpty()) {
+                            acc.append(vis)
+                            val now = System.currentTimeMillis()
+                            if (now - lastRenderMs > 120L) {
+                                lastRenderMs = now
+                                chatWindow.updateStreamingMessage(acc.toString(), isFinal = false)
+                            }
+                        }
+                    }
+                    is com.koto.companion.domain.model.AiStreamEvent.Completed -> {
+                        val tail = filter.flush()
+                        if (tail.isNotEmpty()) acc.append(tail)
+                        val clean = com.koto.companion.data.localai.StreamingThinkingFilter.stripThinkingBlocks(acc.toString())
+                        val tps = if (isLocal) app.localInferenceEngine.state.value.lastDecodeTokPerSec else 0.0
+                        chatWindow.setGenerating(false)
+                        if (clean.isNotEmpty()) {
+                            overlayHistory.add(com.koto.companion.domain.model.PromptMessage(role = "assistant", text = clean))
+                            chatWindow.updateStreamingMessage(clean, isFinal = true, tokPerSec = tps, modelLabel = modelLabel)
+                            animationController.setState(MascotState.JOY, 1.5f)
+                            if (lastDecision.soundAllowed) voiceEngine.speak(clean)
+                        } else {
+                            chatWindow.updateStreamingMessage("Модель не сформировала итоговый ответ.", isFinal = true)
+                            animationController.setState(MascotState.CONFUSED, 1.8f)
+                        }
+                    }
+                    is com.koto.companion.domain.model.AiStreamEvent.Failed -> {
+                        chatWindow.setGenerating(false)
+                        chatWindow.updateStreamingMessage(ev.message, isFinal = true, modelLabel = modelLabel)
+                        animationController.setState(MascotState.CONFUSED, 1.8f)
+                    }
+                }
+            }
+        }
     }
 
     private fun registerSystemReceivers() {

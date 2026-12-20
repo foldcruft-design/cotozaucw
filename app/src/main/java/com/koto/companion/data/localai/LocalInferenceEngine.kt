@@ -37,6 +37,7 @@ data class LocalRuntimeState(
     val activeThreads: Int = 0,
     val activeBackend: String = "",
     val activeKvType: String = "",
+    val isThinkingPhase: Boolean = false,
     val lastErrorCode: String? = null,
     val statusNote: String = "Модель не загружена"
 )
@@ -245,7 +246,9 @@ class LocalInferenceEngine(
         modelId: String,
         systemInstruction: String,
         messages: List<PromptMessage>,
-        params: GenerationParams
+        params: GenerationParams,
+        enableThinkingOverride: Boolean? = null,
+        responseStyleOverride: com.koto.companion.domain.model.ResponseStyle? = null
     ): Flow<AiStreamEvent> = channelFlow {
         val loaded = loadModel(modelId)
         if (loaded.isFailure) {
@@ -262,49 +265,189 @@ class LocalInferenceEngine(
         }
 
         val spec = LocalModelCatalog.findById(modelId)
-        val templateFamily = spec?.templateFamily ?: "chatml"
-        val promptCharsBudget = (_state.value.activeCtx.coerceAtLeast(1024) * 3).coerceAtMost(14_000)
-        val trimmedMessages = LocalChatTemplateFormatter.trimMessages(messages, promptCharsBudget)
+        val archLower = _state.value.loadedArch.lowercase(Locale.US)
+        val isQwen3 = spec?.isQwen3() == true || archLower.contains("qwen3")
+        val enableThinking = enableThinkingOverride ?: settings.enableThinking
+        val responseStyle = responseStyleOverride ?: settings.responseStyle
+        val templateFamily = spec?.templateFamily ?: when {
+            archLower.contains("llama") -> "llama3"
+            archLower.contains("deepseek") -> "deepseek"
+            else -> "chatml"
+        }
 
-        val formattedPrompt = if (_state.value.usesEmbeddedTemplate) {
-            val roles = mutableListOf<String>()
-            val contents = mutableListOf<String>()
-            if (systemInstruction.isNotBlank()) {
-                roles.add("system")
-                contents.add(systemInstruction.trim())
+        val sampling = spec?.recommendedSampling(enableThinking, responseStyle)
+            ?: LocalSamplingConfig(
+                temperature = params.temperature,
+                topP = params.topP,
+                topK = if (isQwen3) 20 else 40,
+                minP = 0.05f,
+                repeatPenalty = 1.1f,
+                maxTokens = params.maxTokens.coerceIn(192, 1600)
+            )
+
+        // Strip any prior reasoning from history before formatting prompt
+        val sanitizedMessages = messages.mapNotNull { m ->
+            val cleaned = if (m.role == "assistant" || m.role == "model") {
+                StreamingThinkingFilter.stripThinkingBlocks(m.text)
+            } else {
+                m.text.trim()
             }
-            trimmedMessages.forEach { m ->
-                roles.add(if (m.role == "assistant" || m.role == "model") "assistant" else "user")
-                contents.add(m.text.trim())
+            if (cleaned.isBlank()) null else m.copy(text = cleaned)
+        }
+
+        val promptCharsBudget = (_state.value.activeCtx.coerceAtLeast(1024) * 3).coerceAtMost(14_000)
+        val trimmedMessages = LocalChatTemplateFormatter.trimMessages(sanitizedMessages, promptCharsBudget)
+
+        fun buildPrompt(forceNoThink: Boolean): String {
+            val sysText = buildString {
+                append(systemInstruction.trim())
+                if (isQwen3 && (!enableThinking || forceNoThink)) {
+                    if (isNotEmpty()) append('\n')
+                    append("/no_think")
+                }
             }
-            LlamaBridge.formatChatTemplate(roles.toTypedArray(), contents.toTypedArray(), addAssistant = true)
-                ?: LocalChatTemplateFormatter.format(templateFamily, systemInstruction, trimmedMessages, promptCharsBudget)
-        } else {
-            LocalChatTemplateFormatter.format(templateFamily, systemInstruction, trimmedMessages, promptCharsBudget)
+            return if (_state.value.usesEmbeddedTemplate) {
+                val roles = mutableListOf<String>()
+                val contents = mutableListOf<String>()
+                if (sysText.isNotBlank()) {
+                    roles.add("system")
+                    contents.add(sysText)
+                }
+                trimmedMessages.forEachIndexed { idx, m ->
+                    val role = if (m.role == "assistant" || m.role == "model") "assistant" else "user"
+                    roles.add(role)
+                    val txt = if (isQwen3 && role == "user" && idx == trimmedMessages.lastIndex && (!enableThinking || forceNoThink) && !m.text.contains("/no_think")) {
+                        "${m.text.trim()} /no_think"
+                    } else {
+                        m.text.trim()
+                    }
+                    contents.add(txt)
+                }
+                val rendered = LlamaBridge.formatChatTemplate(roles.toTypedArray(), contents.toTypedArray(), addAssistant = true)
+                if (rendered != null) {
+                    LocalChatTemplateFormatter.applyThinkingControlToRenderedPrompt(
+                        renderedPrompt = rendered,
+                        isQwen3 = isQwen3,
+                        enableThinking = enableThinking,
+                        forceNoThinkPrefill = forceNoThink
+                    )
+                } else {
+                    LocalChatTemplateFormatter.format(
+                        templateFamily = templateFamily,
+                        systemInstruction = systemInstruction,
+                        messages = trimmedMessages,
+                        maxPromptChars = promptCharsBudget,
+                        enableThinking = enableThinking,
+                        isQwen3 = isQwen3,
+                        forceNoThinkPrefill = forceNoThink
+                    )
+                }
+            } else {
+                LocalChatTemplateFormatter.format(
+                    templateFamily = templateFamily,
+                    systemInstruction = systemInstruction,
+                    messages = trimmedMessages,
+                    maxPromptChars = promptCharsBudget,
+                    enableThinking = enableThinking,
+                    isQwen3 = isQwen3,
+                    forceNoThinkPrefill = forceNoThink
+                )
+            }
         }
 
         _state.value = _state.value.copy(
             isGenerating = true,
             isCancelling = false,
+            isThinkingPhase = false,
             lastErrorCode = null,
             statusNote = "Генерирую офлайн (${_state.value.loadedModelName})…"
         )
 
-        val genResult = engineMutex.withLock {
+        var emittedVisibleChars = 0
+        val primaryFilter = StreamingThinkingFilter(stripThinking = true)
+        val formattedPrompt = buildPrompt(forceNoThink = false)
+
+        var genResult = engineMutex.withLock {
             withContext(Dispatchers.IO) {
                 LlamaBridge.generateStream(
                     prompt = formattedPrompt,
-                    maxTokens = params.maxTokens.coerceIn(64, 2048),
-                    temperature = params.temperature,
-                    topP = params.topP,
-                    topK = 40,
-                    minP = 0.05f,
+                    maxTokens = sampling.maxTokens.coerceIn(64, 2048),
+                    temperature = sampling.temperature,
+                    topP = sampling.topP,
+                    topK = sampling.topK,
+                    minP = sampling.minP,
                     seed = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt(),
                     callback = object : LlamaTokenCallback {
                         override fun onToken(piece: String) {
-                            trySend(AiStreamEvent.Delta(piece))
+                            val visible = primaryFilter.feed(piece)
+                            if (primaryFilter.isInsideThinking && !_state.value.isThinkingPhase) {
+                                _state.value = _state.value.copy(
+                                    isThinkingPhase = true,
+                                    statusNote = "Обдумываю ответ…"
+                                )
+                            } else if (!primaryFilter.isInsideThinking && _state.value.isThinkingPhase) {
+                                _state.value = _state.value.copy(
+                                    isThinkingPhase = false,
+                                    statusNote = "Формирую ответ (${_state.value.loadedModelName})…"
+                                )
+                            }
+                            if (visible.isNotEmpty()) {
+                                emittedVisibleChars += visible.length
+                                trySend(AiStreamEvent.Delta(visible))
+                            }
                         }
                     }
+                )
+            }
+        }
+        val flushedPrimary = primaryFilter.flush()
+        if (flushedPrimary.isNotEmpty()) {
+            emittedVisibleChars += flushedPrimary.length
+            send(AiStreamEvent.Delta(flushedPrimary))
+        }
+
+        // Recovery pass: if the model spent its entire token budget inside <think>...</think>
+        // and emitted zero visible final answer, retry cleanly with forced empty <think> prefill!
+        if (genResult.ok && !genResult.stopped && emittedVisibleChars == 0 && primaryFilter.hadThinkingContent) {
+            _state.value = _state.value.copy(
+                isThinkingPhase = false,
+                statusNote = "Формирую итоговый ответ без рассуждений…"
+            )
+            val recoveryFilter = StreamingThinkingFilter(stripThinking = true)
+            val recoveryPrompt = buildPrompt(forceNoThink = true)
+            genResult = engineMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    LlamaBridge.generateStream(
+                        prompt = recoveryPrompt,
+                        maxTokens = maxOf(sampling.maxTokens, 512).coerceIn(256, 1280),
+                        temperature = sampling.temperature.coerceAtMost(0.6f),
+                        topP = 0.8f,
+                        topK = 20,
+                        minP = 0.05f,
+                        seed = ((System.currentTimeMillis() + 31L) and 0x7FFFFFFFL).toInt(),
+                        callback = object : LlamaTokenCallback {
+                            override fun onToken(piece: String) {
+                                val visible = recoveryFilter.feed(piece)
+                                if (visible.isNotEmpty()) {
+                                    emittedVisibleChars += visible.length
+                                    trySend(AiStreamEvent.Delta(visible))
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            val flushedRecovery = recoveryFilter.flush()
+            if (flushedRecovery.isNotEmpty()) {
+                emittedVisibleChars += flushedRecovery.length
+                send(AiStreamEvent.Delta(flushedRecovery))
+            }
+            if (genResult.ok && emittedVisibleChars == 0) {
+                send(
+                    AiStreamEvent.Delta(
+                        "Модель израсходовала лимит токенов на внутренние рассуждения и не успела вывести итоговый ответ. " +
+                            "Попробуйте отключить «Глубокое мышление», сократить вопрос или выбрать более крупную модель."
+                    )
                 )
             }
         }
@@ -312,6 +455,7 @@ class LocalInferenceEngine(
         _state.value = _state.value.copy(
             isGenerating = false,
             isCancelling = false,
+            isThinkingPhase = false,
             lastDecodeTokPerSec = genResult.decodeTokPerSec,
             lastPrefillTokPerSec = genResult.prefillTokPerSec,
             lastErrorCode = genResult.errorCode,

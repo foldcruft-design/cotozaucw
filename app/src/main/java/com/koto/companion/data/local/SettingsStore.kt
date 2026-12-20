@@ -28,7 +28,9 @@ data class LocalAiSettings(
     val threadsOverride: Int = 0, // 0 = auto
     val kvCacheType: String = "auto", // "auto" | "f16" | "q8_0" | "q4_0"
     val autoUnloadInGameMode: Boolean = true,
-    val autoShrinkCtxOnLowRam: Boolean = true
+    val autoShrinkCtxOnLowRam: Boolean = true,
+    val enableThinking: Boolean = false,
+    val responseStyle: com.koto.companion.domain.model.ResponseStyle = com.koto.companion.domain.model.ResponseStyle.NORMAL
 )
 
 private val Context.dataStore by preferencesDataStore(name = "koto_preferences")
@@ -99,6 +101,7 @@ class SettingsStore(private val context: Context) {
     val localAiSettingsFlow: Flow<LocalAiSettings> = context.dataStore.data.map { prefs ->
         val rawRouter = prefs[KEY_ROUTER_MODE] ?: RouterMode.BALANCED.name
         val rawProfile = prefs[KEY_PERF_PROFILE] ?: PerformanceProfile.BALANCED.name
+        val rawStyle = prefs[KEY_RESPONSE_STYLE] ?: com.koto.companion.domain.model.ResponseStyle.NORMAL.name
         LocalAiSettings(
             routerMode = runCatching { RouterMode.valueOf(rawRouter) }.getOrDefault(RouterMode.BALANCED),
             allowCloudFallback = prefs[KEY_ALLOW_CLOUD_FALLBACK] ?: false,
@@ -108,7 +111,10 @@ class SettingsStore(private val context: Context) {
             threadsOverride = prefs[KEY_LOCAL_THREADS_OVERRIDE] ?: 0,
             kvCacheType = prefs[KEY_LOCAL_KV_CACHE] ?: "auto",
             autoUnloadInGameMode = prefs[KEY_AUTO_UNLOAD_GAME] ?: true,
-            autoShrinkCtxOnLowRam = prefs[KEY_AUTO_SHRINK_CTX] ?: true
+            autoShrinkCtxOnLowRam = prefs[KEY_AUTO_SHRINK_CTX] ?: true,
+            enableThinking = prefs[KEY_ENABLE_THINKING] ?: false,
+            responseStyle = runCatching { com.koto.companion.domain.model.ResponseStyle.valueOf(rawStyle) }
+                .getOrDefault(com.koto.companion.domain.model.ResponseStyle.NORMAL)
         )
     }
 
@@ -221,6 +227,8 @@ class SettingsStore(private val context: Context) {
             prefs[KEY_LOCAL_KV_CACHE] = settings.kvCacheType
             prefs[KEY_AUTO_UNLOAD_GAME] = settings.autoUnloadInGameMode
             prefs[KEY_AUTO_SHRINK_CTX] = settings.autoShrinkCtxOnLowRam
+            prefs[KEY_ENABLE_THINKING] = settings.enableThinking
+            prefs[KEY_RESPONSE_STYLE] = settings.responseStyle.name
         }
     }
 
@@ -267,5 +275,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_LOCAL_KV_CACHE = stringPreferencesKey("local_kv_cache")
         private val KEY_AUTO_UNLOAD_GAME = booleanPreferencesKey("local_auto_unload_game")
         private val KEY_AUTO_SHRINK_CTX = booleanPreferencesKey("local_auto_shrink_ctx")
+        private val KEY_ENABLE_THINKING = booleanPreferencesKey("local_enable_thinking")
+        private val KEY_RESPONSE_STYLE = stringPreferencesKey("local_response_style")
     }
 }

@@ -253,6 +253,30 @@ enum class AppThemeMode(val label: String) {
     DARK("Тёмная")
 }
 
+@Serializable
+enum class ResponseStyle(val label: String, val maxTokensMultiplier: Float, val instruction: String) {
+    CONCISE(
+        label = "Краткий",
+        maxTokensMultiplier = 0.6f,
+        instruction = "Отвечай максимально кратко и по делу: сначала прямой ответ, затем 1–2 ключевых факта без воды."
+    ),
+    NORMAL(
+        label = "Обычный",
+        maxTokensMultiplier = 1.0f,
+        instruction = "Сначала давай прямой ответ, затем понятное структурированное объяснение. Адаптируй длину под сложность вопроса."
+    ),
+    DETAILED(
+        label = "Подробный",
+        maxTokensMultiplier = 1.6f,
+        instruction = "Дай прямой ответ и развёрнутое объяснение с примерами, пошаговым разбором, формулами и таблицами там, где уместно."
+    ),
+    TECHNICAL(
+        label = "Технический",
+        maxTokensMultiplier = 1.5f,
+        instruction = "Используй точный инженерный стиль: прямой ответ, строгие определения, формулы LaTeX, код с указанием языка, крайние случаи и таблицы параметров."
+    )
+}
+
 data class PrivacySettings(
     val includeMemoryInPrompts: Boolean = false,
     val includeNotesInPrompts: Boolean = false,

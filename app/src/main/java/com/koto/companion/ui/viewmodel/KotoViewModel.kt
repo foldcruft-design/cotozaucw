@@ -179,6 +179,12 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     private val _pendingAttachment = MutableStateFlow<ChatAttachment?>(null)
     val pendingAttachment: StateFlow<ChatAttachment?> = _pendingAttachment.asStateFlow()
 
+    private val _activeModelLabel = MutableStateFlow("Auto")
+    val activeModelLabel: StateFlow<String> = _activeModelLabel.asStateFlow()
+
+    private val _attachmentVisionWarning = MutableStateFlow<String?>(null)
+    val attachmentVisionWarning: StateFlow<String?> = _attachmentVisionWarning.asStateFlow()
+
     private val _pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingConfirmation?> = _pendingConfirmation.asStateFlow()
 
@@ -223,7 +229,14 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                     rt.isLoading -> _mascotState.value = MascotState.CURIOUS
                     rt.isGenerating -> _mascotState.value = MascotState.THINKING
                 }
+                refreshActiveModelLabel()
             }
+        }
+        viewModelScope.launch {
+            localAiSettings.collect { refreshActiveModelLabel() }
+        }
+        viewModelScope.launch {
+            activeProvider.collect { refreshActiveModelLabel() }
         }
         viewModelScope.launch {
             agentSnapshot.collect { snap ->
@@ -307,11 +320,77 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun refreshActiveModelLabel() {
+        viewModelScope.launch {
+            val rt = localRuntimeState.value
+            val cfg = localAiSettings.value
+            val provider = activeProvider.value
+            val cloudModel = settingsStore.observeProviderModel(provider).first()
+            val label = when {
+                rt.loadedModelName.isNotBlank() -> "${rt.loadedModelName} · Локально"
+                cfg.routerMode == RouterMode.OFFLINE || !cfg.allowCloudFallback -> {
+                    val chosen = cfg.selectedLocalModelId.takeIf { it.isNotBlank() }?.let { id ->
+                        localModels.value.firstOrNull { it.id == id }?.displayName
+                            ?: com.koto.companion.data.localai.LocalModelCatalog.findById(id)?.displayName
+                    } ?: localModels.value.firstOrNull { it.status == "READY" }?.displayName
+                    if (chosen != null) "$chosen · Локально" else "Offline (нет GGUF)"
+                }
+                cfg.selectedLocalModelId.isNotBlank() -> {
+                    val localName = localModels.value.firstOrNull { it.id == cfg.selectedLocalModelId }?.displayName
+                        ?: com.koto.companion.data.localai.LocalModelCatalog.findById(cfg.selectedLocalModelId)?.displayName
+                    if (localName != null) "$localName · Локально" else "${provider.displayName} · $cloudModel"
+                }
+                else -> "${provider.displayName} · $cloudModel"
+            }
+            _activeModelLabel.value = label
+            updateAttachmentVisionWarning(_pendingAttachment.value)
+        }
+    }
+
+    private suspend fun updateAttachmentVisionWarning(att: ChatAttachment?) {
+        if (att == null || !com.koto.companion.data.localai.VisionCapabilityHelper.isImageMime(att.mimeType) &&
+            !com.koto.companion.data.localai.VisionCapabilityHelper.isImageFileName(att.displayName)
+        ) {
+            _attachmentVisionWarning.value = null
+            return
+        }
+        val cfg = localAiSettings.value
+        val provider = activeProvider.value
+        val cloudModel = settingsStore.observeProviderModel(provider).first()
+        val rt = localRuntimeState.value
+        val localModelId = rt.loadedModelId ?: cfg.selectedLocalModelId.ifBlank { null }
+        val localSpec = localModelId?.let { com.koto.companion.data.localai.LocalModelCatalog.findById(it) }
+        val usingLocal = localSpec != null || cfg.routerMode == RouterMode.OFFLINE || !cfg.allowCloudFallback
+        _attachmentVisionWarning.value = if (usingLocal) {
+            val name = rt.loadedModelName.ifBlank { localSpec?.displayName ?: "Локальная модель" }
+            if (!com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionLocal(localSpec)) {
+                com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage(name, isLocal = true)
+            } else null
+        } else {
+            if (!com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionCloud(provider, cloudModel)) {
+                com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage("${provider.displayName} ($cloudModel)", isLocal = false)
+            } else null
+        }
+    }
+
+    fun setEnableThinking(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.saveLocalAiSettings(localAiSettings.value.copy(enableThinking = enabled))
+        }
+    }
+
+    fun setResponseStyle(style: com.koto.companion.domain.model.ResponseStyle) {
+        viewModelScope.launch {
+            settingsStore.saveLocalAiSettings(localAiSettings.value.copy(responseStyle = style))
+        }
+    }
+
     fun attachUri(uri: Uri) {
         viewModelScope.launch {
             safManager.readAttachment(uri).fold(
                 onSuccess = {
                     _pendingAttachment.value = it
+                    updateAttachmentVisionWarning(it)
                     _statusBanner.value = "Прикреплено: ${it.displayName}"
                 },
                 onFailure = { _chatError.value = it.message ?: "Не удалось прочитать файл" }
@@ -321,6 +400,23 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeAttachment() {
         _pendingAttachment.value = null
+        _attachmentVisionWarning.value = null
+    }
+
+    fun regenerateMessage(assistantMsg: MessageEntity) {
+        if (_isStreaming.value) return
+        viewModelScope.launch {
+            val convId = assistantMsg.conversationId
+            val all = kotoApp.database.messageDao().getForConversation(convId)
+            val idx = all.indexOfFirst { it.id == assistantMsg.id }
+            val userMsg = if (idx > 0) all.subList(0, idx).lastOrNull { it.role == "user" && !it.isError } else null
+            if (userMsg == null) {
+                _chatError.value = "Не найден исходный запрос для повторной генерации."
+                return@launch
+            }
+            repo.deleteMessage(assistantMsg.id)
+            dispatchReplyForUserPrompt(convId = convId, text = userMsg.content, att = null, forceAgent = false)
+        }
     }
 
     /**
@@ -339,8 +435,6 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             val convId = _currentConversationId.value ?: repo.createConversation(text.take(36).ifEmpty { "Новый диалог" }).also {
                 _currentConversationId.value = it
             }
-            val provider = activeProvider.value
-            val model = settingsStore.observeProviderModel(provider).first()
             repo.saveMessage(
                 conversationId = convId,
                 role = "user",
@@ -350,174 +444,280 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 isError = false
             )
             _pendingAttachment.value = null
+            _attachmentVisionWarning.value = null
+            dispatchReplyForUserPrompt(convId = convId, text = text, att = att, forceAgent = forceAgent)
+        }
+    }
 
-            val shouldPlan = forceAgent || looksLikeAgentCommand(text)
-            if (shouldPlan && att == null) {
-                setMascotState(MascotState.EAR_WIGGLE)
-                val job = agentEngine.runGoal(text)
-                job.join()
-                val snap = agentEngine.snapshot.value
-                if (snap.steps.isNotEmpty() && snap.summary.isNotBlank()) {
-                    repo.saveMessage(
-                        conversationId = convId,
-                        role = "assistant",
-                        content = snap.summary,
-                        providerName = "Агент Koto",
-                        modelName = "${snap.steps.size} шаг.",
-                        messageKind = MessageKind.AGENT_REPORT,
-                        isError = snap.error != null
-                    )
-                    if (voiceSettings.value.ttsEnabled) voiceEngine.speak(snap.summary)
-                    return@launch
-                }
+    private suspend fun dispatchReplyForUserPrompt(
+        convId: Long,
+        text: String,
+        att: ChatAttachment?,
+        forceAgent: Boolean
+    ) {
+        val provider = activeProvider.value
+        val model = settingsStore.observeProviderModel(provider).first()
+
+        // 1. Direct exact calculator answer so tiny local models never hallucinate arithmetic
+        if (att == null && !forceAgent) {
+            val mathRes = com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery(text)
+            if (mathRes != null) {
+                val reply = "**${mathRes.formattedValue}**\n\nВычислено встроенным калькулятором Koto: `${mathRes.expression} = ${mathRes.formattedValue}`."
+                repo.saveMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = reply,
+                    providerName = "Калькулятор Koto",
+                    modelName = "Точный расчёт",
+                    messageKind = MessageKind.CHAT,
+                    isError = false
+                )
+                setMascotState(MascotState.JOY, 1400)
+                if (voiceSettings.value.ttsEnabled) voiceEngine.speak(mathRes.formattedValue)
+                return
             }
+        }
 
-            // Smart Model Router decision — strictly honors OFFLINE cloud blocking!
-            val localCfg = settingsStore.localAiSettingsFlow.first()
-            val hw = deviceProfiler.snapshot(localCfg.performanceProfile)
-            _deviceHardware.value = hw
-            val candidates = localInferenceEngine.getCandidates()
-            val decision = SmartModelRouter.selectRoute(
-                prompt = text,
-                mode = localCfg.routerMode,
-                downloadedModels = candidates,
-                selectedManualModelId = localCfg.selectedLocalModelId.ifBlank { null },
-                safeRamBudgetMb = hw.safeModelBudgetMb,
-                allowCloudFallback = localCfg.allowCloudFallback,
-                hasCloudKey = vault.hasApiKey(provider),
-                isNetworkConnected = isNetworkOnline()
+        // 2. Agent workflow for actionable intents
+        val shouldPlan = forceAgent || looksLikeAgentCommand(text)
+        if (shouldPlan && att == null) {
+            setMascotState(MascotState.EAR_WIGGLE)
+            val job = agentEngine.runGoal(text)
+            job.join()
+            val snap = agentEngine.snapshot.value
+            if (snap.steps.isNotEmpty() && snap.summary.isNotBlank()) {
+                repo.saveMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = snap.summary,
+                    providerName = "Агент Koto",
+                    modelName = "${snap.steps.size} шаг.",
+                    messageKind = MessageKind.AGENT_REPORT,
+                    isError = snap.error != null
+                )
+                if (voiceSettings.value.ttsEnabled) voiceEngine.speak(snap.summary)
+                return
+            }
+        }
+
+        // 3. Smart Model Router decision — strictly honors OFFLINE cloud blocking!
+        val localCfg = settingsStore.localAiSettingsFlow.first()
+        val hw = deviceProfiler.snapshot(localCfg.performanceProfile)
+        _deviceHardware.value = hw
+        val candidates = localInferenceEngine.getCandidates()
+        val decision = SmartModelRouter.selectRoute(
+            prompt = text,
+            mode = localCfg.routerMode,
+            downloadedModels = candidates,
+            selectedManualModelId = localCfg.selectedLocalModelId.ifBlank { null },
+            safeRamBudgetMb = hw.safeModelBudgetMb,
+            allowCloudFallback = localCfg.allowCloudFallback,
+            hasCloudKey = vault.hasApiKey(provider),
+            isNetworkConnected = isNetworkOnline()
+        )
+
+        // 4. Image capability guard — refuse silently pretending text-only models see photos
+        val isImageAttachment = att != null && (
+            com.koto.companion.data.localai.VisionCapabilityHelper.isImageMime(att.mimeType) ||
+                com.koto.companion.data.localai.VisionCapabilityHelper.isImageFileName(att.displayName)
             )
-
-            val streamFlow = when (decision) {
+        if (isImageAttachment) {
+            when (decision) {
                 is RoutingDecision.UseLocal -> {
-                    val sysBase = SystemPromptComposer.compose(
-                        memory = if (privacySettings.value.includeMemoryInPrompts) kotoApp.database.memoryDao().getEnabledForAi() else emptyList(),
-                        notes = if (privacySettings.value.includeNotesInPrompts) kotoApp.database.noteDao().getAll() else emptyList(),
-                        tasks = if (privacySettings.value.includeTasksInPrompts) kotoApp.database.taskDao().getAll() else emptyList()
-                    )
-                    val rag = safTreeUri.value?.takeIf { it.isNotBlank() }?.let { uri ->
-                        workspaceManager.buildRagContext(uri, text, charBudget = 3200)
-                    }.orEmpty()
-                    val fullSystem = if (rag.isNotBlank()) "$sysBase\n\n$rag" else sysBase
-                    val rawHistory = kotoApp.database.messageDao().getForConversation(convId).map {
-                        HistoryMessage(
-                            id = it.id,
-                            role = it.role,
-                            content = it.content,
-                            timestamp = it.timestamp,
-                            messageKind = it.messageKind,
-                            isError = it.isError
+                    val spec = com.koto.companion.data.localai.LocalModelCatalog.findById(decision.modelId)
+                    if (!com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionLocal(spec)) {
+                        val msg = com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage(decision.displayName, isLocal = true)
+                        _chatError.value = msg
+                        repo.saveMessage(
+                            conversationId = convId,
+                            role = "assistant",
+                            content = msg,
+                            providerName = "Локальная модель",
+                            modelName = decision.displayName,
+                            messageKind = MessageKind.SYSTEM_NOTICE,
+                            isError = false
                         )
+                        setMascotState(MascotState.CONFUSED, 2000)
+                        return
                     }
-                    val reqMsgs = ConversationHistoryBuilder.buildRequestMessages(rawHistory, listOfNotNull(att))
-                    lastStreamMeta = Triple(convId, "Локальная модель", decision.displayName)
-                    localInferenceEngine.streamLocalChat(
-                        modelId = decision.modelId,
-                        systemInstruction = fullSystem,
-                        messages = reqMsgs,
-                        params = GenerationParams(temperature = 0.6f, maxTokens = 768, topP = 0.9f)
-                    )
                 }
                 is RoutingDecision.UseCloud -> {
-                    lastStreamMeta = Triple(convId, provider.displayName, model)
-                    repo.streamReply(
-                        provider = provider,
-                        conversationId = convId,
-                        attachments = listOfNotNull(att),
-                        privacy = privacySettings.value
-                    )
+                    if (!com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionCloud(provider, model)) {
+                        val msg = com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage("${provider.displayName} ($model)", isLocal = false)
+                        _chatError.value = msg
+                        repo.saveMessage(
+                            conversationId = convId,
+                            role = "assistant",
+                            content = msg,
+                            providerName = provider.displayName,
+                            modelName = model,
+                            messageKind = MessageKind.SYSTEM_NOTICE,
+                            isError = false
+                        )
+                        setMascotState(MascotState.CONFUSED, 2000)
+                        return
+                    }
                 }
-                is RoutingDecision.Unavailable -> {
-                    _chatError.value = decision.reason
-                    repo.saveMessage(
-                        conversationId = convId,
-                        role = "assistant",
-                        content = decision.reason,
-                        providerName = "Роутер Koto",
-                        modelName = localCfg.routerMode.label,
-                        messageKind = MessageKind.ERROR,
-                        isError = true
-                    )
-                    setMascotState(MascotState.CONFUSED, 2000)
-                    return@launch
-                }
+                is RoutingDecision.Unavailable -> Unit
             }
+        }
 
-            val streamProviderLabel = lastStreamMeta?.second ?: provider.displayName
-            val streamModelLabel = lastStreamMeta?.third ?: model
+        val usedLocal: Boolean
+        val streamFlow = when (decision) {
+            is RoutingDecision.UseLocal -> {
+                usedLocal = true
+                val spec = com.koto.companion.data.localai.LocalModelCatalog.findById(decision.modelId)
+                val sysBase = SystemPromptComposer.compose(
+                    memory = if (privacySettings.value.includeMemoryInPrompts) kotoApp.database.memoryDao().getEnabledForAi() else emptyList(),
+                    notes = if (privacySettings.value.includeNotesInPrompts) kotoApp.database.noteDao().getAll() else emptyList(),
+                    tasks = if (privacySettings.value.includeTasksInPrompts) kotoApp.database.taskDao().getAll() else emptyList(),
+                    responseStyle = localCfg.responseStyle,
+                    calculatorHint = com.koto.companion.domain.math.MathEvaluator.buildCalculatorHint(text),
+                    supportsVision = spec?.supportsVision == true
+                )
+                val rag = safTreeUri.value?.takeIf { it.isNotBlank() }?.let { uri ->
+                    workspaceManager.buildRagContext(uri, text, charBudget = 3200)
+                }.orEmpty()
+                val fullSystem = if (rag.isNotBlank()) "$sysBase\n\n$rag" else sysBase
+                val rawHistory = kotoApp.database.messageDao().getForConversation(convId).map {
+                    HistoryMessage(
+                        id = it.id,
+                        role = it.role,
+                        content = it.content,
+                        timestamp = it.timestamp,
+                        messageKind = it.messageKind,
+                        isError = it.isError
+                    )
+                }
+                val reqMsgs = ConversationHistoryBuilder.buildRequestMessages(rawHistory, listOfNotNull(att))
+                lastStreamMeta = Triple(convId, "Локально", decision.displayName)
+                _activeModelLabel.value = "${decision.displayName} · Локально"
+                localInferenceEngine.streamLocalChat(
+                    modelId = decision.modelId,
+                    systemInstruction = fullSystem,
+                    messages = reqMsgs,
+                    params = GenerationParams(
+                        temperature = spec?.defaultTemperature ?: 0.7f,
+                        maxTokens = spec?.defaultMaxTokens ?: 768,
+                        topP = spec?.defaultTopP ?: 0.8f
+                    ),
+                    enableThinkingOverride = localCfg.enableThinking,
+                    responseStyleOverride = localCfg.responseStyle
+                )
+            }
+            is RoutingDecision.UseCloud -> {
+                usedLocal = false
+                lastStreamMeta = Triple(convId, provider.displayName, model)
+                _activeModelLabel.value = "${provider.displayName} · $model"
+                repo.streamReply(
+                    provider = provider,
+                    conversationId = convId,
+                    attachments = listOfNotNull(att),
+                    privacy = privacySettings.value
+                )
+            }
+            is RoutingDecision.Unavailable -> {
+                _chatError.value = decision.reason
+                repo.saveMessage(
+                    conversationId = convId,
+                    role = "assistant",
+                    content = decision.reason,
+                    providerName = "Роутер Koto",
+                    modelName = localCfg.routerMode.label,
+                    messageKind = MessageKind.ERROR,
+                    isError = true
+                )
+                setMascotState(MascotState.CONFUSED, 2000)
+                return
+            }
+        }
 
-            // Standard streaming AI reply — NEVER insert an empty assistant row into Room before sending!
-            _isStreaming.value = true
-            streamingBuffer.clear()
-            _streamingText.value = ""
-            setMascotState(MascotState.THINKING)
+        val streamProviderLabel = lastStreamMeta?.second ?: provider.displayName
+        val streamModelLabel = lastStreamMeta?.third ?: model
 
-            streamJob?.cancel()
-            streamJob = viewModelScope.launch {
-                streamFlow.collect { event ->
-                    when (event) {
-                        is AiStreamEvent.Delta -> {
-                            if (event.text.isNotEmpty()) {
-                                streamingBuffer.append(event.text)
-                                _streamingText.value = streamingBuffer.toString()
-                            }
+        // Standard streaming AI reply — wrap BOTH local & cloud streams in StreamingThinkingFilter
+        val streamThinkingFilter = com.koto.companion.data.localai.StreamingThinkingFilter(stripThinking = true)
+        _isStreaming.value = true
+        streamingBuffer.clear()
+        _streamingText.value = ""
+        setMascotState(MascotState.THINKING)
+
+        streamJob?.cancel()
+        streamJob = viewModelScope.launch {
+            streamFlow.collect { event ->
+                when (event) {
+                    is AiStreamEvent.Delta -> {
+                        val visible = streamThinkingFilter.feed(event.text)
+                        if (visible.isNotEmpty()) {
+                            streamingBuffer.append(visible)
+                            _streamingText.value = streamingBuffer.toString()
                         }
-                        is AiStreamEvent.Completed -> {
-                            val finalReply = streamingBuffer.toString().trim()
-                            streamingBuffer.clear()
-                            _streamingText.value = null
-                            _isStreaming.value = false
-                            lastStreamMeta = null
+                    }
+                    is AiStreamEvent.Completed -> {
+                        val tail = streamThinkingFilter.flush()
+                        if (tail.isNotEmpty()) streamingBuffer.append(tail)
+                        val finalReply = com.koto.companion.data.localai.StreamingThinkingFilter
+                            .stripThinkingBlocks(streamingBuffer.toString())
+                        val tps = if (usedLocal) localRuntimeState.value.lastDecodeTokPerSec else 0.0
+                        streamingBuffer.clear()
+                        _streamingText.value = null
+                        _isStreaming.value = false
+                        lastStreamMeta = null
 
-                            if (finalReply.isNotEmpty()) {
-                                repo.saveMessage(
-                                    conversationId = convId,
-                                    role = "assistant",
-                                    content = finalReply,
-                                    providerName = streamProviderLabel,
-                                    modelName = streamModelLabel,
-                                    messageKind = MessageKind.CHAT,
-                                    isError = false
-                                )
-                                setMascotState(MascotState.JOY, 1600)
-                                if (voiceSettings.value.ttsEnabled) {
-                                    voiceEngine.speak(finalReply)
-                                }
-                            } else {
-                                _chatError.value = "Модель вернула пустой ответ."
-                                setMascotState(MascotState.CONFUSED, 2000)
-                            }
-                        }
-                        is AiStreamEvent.Failed -> {
-                            val partial = streamingBuffer.toString().trim()
-                            streamingBuffer.clear()
-                            _streamingText.value = null
-                            _isStreaming.value = false
-                            lastStreamMeta = null
-                            _chatError.value = event.message
-                            setMascotState(MascotState.CONFUSED, 2200)
-
-                            if (partial.isNotEmpty()) {
-                                repo.saveMessage(
-                                    conversationId = convId,
-                                    role = "assistant",
-                                    content = partial,
-                                    providerName = streamProviderLabel,
-                                    modelName = streamModelLabel,
-                                    messageKind = MessageKind.CHAT,
-                                    isError = false
-                                )
-                            }
+                        if (finalReply.isNotEmpty()) {
                             repo.saveMessage(
                                 conversationId = convId,
                                 role = "assistant",
-                                content = event.message,
+                                content = finalReply,
                                 providerName = streamProviderLabel,
                                 modelName = streamModelLabel,
-                                messageKind = MessageKind.ERROR,
-                                isError = true
+                                messageKind = MessageKind.CHAT,
+                                isError = false,
+                                tokensPerSec = tps
+                            )
+                            setMascotState(MascotState.JOY, 1600)
+                            if (voiceSettings.value.ttsEnabled) {
+                                voiceEngine.speak(finalReply)
+                            }
+                        } else {
+                            _chatError.value = "Модель вернула пустой итоговый ответ. Попробуйте отключить «Глубокое мышление» или повторить запрос."
+                            setMascotState(MascotState.CONFUSED, 2000)
+                        }
+                    }
+                    is AiStreamEvent.Failed -> {
+                        val tail = streamThinkingFilter.flush()
+                        if (tail.isNotEmpty()) streamingBuffer.append(tail)
+                        val partial = com.koto.companion.data.localai.StreamingThinkingFilter
+                            .stripThinkingBlocks(streamingBuffer.toString())
+                        val tps = if (usedLocal) localRuntimeState.value.lastDecodeTokPerSec else 0.0
+                        streamingBuffer.clear()
+                        _streamingText.value = null
+                        _isStreaming.value = false
+                        lastStreamMeta = null
+                        _chatError.value = event.message
+                        setMascotState(MascotState.CONFUSED, 2200)
+
+                        if (partial.isNotEmpty()) {
+                            repo.saveMessage(
+                                conversationId = convId,
+                                role = "assistant",
+                                content = partial,
+                                providerName = streamProviderLabel,
+                                modelName = streamModelLabel,
+                                messageKind = MessageKind.CHAT,
+                                isError = false,
+                                tokensPerSec = tps
                             )
                         }
+                        repo.saveMessage(
+                            conversationId = convId,
+                            role = "assistant",
+                            content = event.message,
+                            providerName = streamProviderLabel,
+                            modelName = streamModelLabel,
+                            messageKind = MessageKind.ERROR,
+                            isError = true
+                        )
                     }
                 }
             }

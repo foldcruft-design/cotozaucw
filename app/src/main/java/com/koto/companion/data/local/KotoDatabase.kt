@@ -37,7 +37,8 @@ data class MessageEntity(
     val attachmentName: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val messageKind: String = MessageKind.CHAT,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val tokensPerSec: Double = 0.0
 )
 
 @Serializable
@@ -465,7 +466,7 @@ interface AgentOperationDao {
         WidgetBindingEntity::class,
         AgentOperationEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -645,6 +646,12 @@ abstract class KotoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN tokensPerSec REAL NOT NULL DEFAULT 0.0")
+            }
+        }
+
         fun getInstance(context: Context): KotoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -652,7 +659,7 @@ abstract class KotoDatabase : RoomDatabase() {
                     KotoDatabase::class.java,
                     "koto_companion.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

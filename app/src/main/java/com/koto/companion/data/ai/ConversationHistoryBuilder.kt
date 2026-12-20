@@ -63,7 +63,12 @@ object ConversationHistoryBuilder {
             .filter { it.messageKind == MessageKind.CHAT && !it.isError }
             .mapNotNull { msg ->
                 val normalizedRole = normalizeRole(msg.role) ?: return@mapNotNull null
-                val trimmed = msg.content.trim()
+                val raw = if (normalizedRole == "assistant") {
+                    com.koto.companion.data.localai.StreamingThinkingFilter.stripThinkingBlocks(msg.content)
+                } else {
+                    msg.content
+                }
+                val trimmed = raw.trim()
                 if (trimmed.isEmpty()) return@mapNotNull null
                 HistoryMessage(
                     id = msg.id,

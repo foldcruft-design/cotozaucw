@@ -747,4 +747,156 @@ class KotoCoreTests {
         assertTrue(st.isCancelling)
         assertEquals("qwen3", st.loadedArch)
     }
+
+    @Test
+    fun streamingThinkingFilter_handlesSplitTagsOrphanCloseAndControlTokens() {
+        val filter = com.koto.companion.data.localai.StreamingThinkingFilter(stripThinking = true)
+        val tokens = listOf("<th", "ink>\nСкрытое ", "рассуждение\n</th", "ink>\n\n", "Ответ: **42**", "<|im_", "end|>")
+        val visible = buildString {
+            tokens.forEach { append(filter.feed(it)) }
+            append(filter.flush())
+        }
+        assertEquals("Ответ: **42**", visible.trim())
+        assertTrue(filter.hadThinkingContent)
+        assertFalse(filter.isInsideThinking)
+
+        val orphan = com.koto.companion.data.localai.StreamingThinkingFilter(stripThinking = true)
+        val orphanOut = orphan.feed("Черновик</think>Итог") + orphan.flush()
+        assertEquals("Итог", orphanOut.trim())
+
+        val unclosed = com.koto.companion.data.localai.StreamingThinkingFilter(stripThinking = true)
+        val unclosedOut = unclosed.feed("<think>Бесконечное мышление...") + unclosed.flush()
+        assertEquals("", unclosedOut.trim())
+        assertTrue(unclosed.isInsideThinking)
+
+        val cleaned = com.koto.companion.data.localai.StreamingThinkingFilter.stripThinkingBlocks(
+            "<think>plan</think>\nПривет!<|im_end|>\n<reasoning>secret</reasoning>Мир"
+        )
+        assertEquals("Привет!\nМир", cleaned)
+    }
+
+    @Test
+    fun localChatTemplateFormatter_disablesQwen3ThinkingByDefaultAndStripsPriorThink() {
+        val prompt = com.koto.companion.data.localai.LocalChatTemplateFormatter.format(
+            templateFamily = "chatml",
+            systemInstruction = "Ты Koto.",
+            messages = listOf(
+                PromptMessage(role = "user", text = "Привет"),
+                PromptMessage(role = "assistant", text = "<think>старое мышление</think>\nПривет!"),
+                PromptMessage(role = "user", text = "2+2?")
+            ),
+            enableThinking = false,
+            isQwen3 = true
+        )
+        assertFalse(prompt.contains("старое мышление"))
+        assertTrue(prompt.contains("/no_think"))
+        assertTrue(prompt.endsWith("<think>\n\n</think>\n\n"))
+
+        val rendered = "<|im_start|>user\nТест<|im_end|>\n<|im_start|>assistant\n"
+        val patched = com.koto.companion.data.localai.LocalChatTemplateFormatter.applyThinkingControlToRenderedPrompt(
+            renderedPrompt = rendered,
+            isQwen3 = true,
+            enableThinking = false
+        )
+        assertTrue(patched.contains("/no_think"))
+        assertTrue(patched.endsWith("<think>\n\n</think>\n\n"))
+    }
+
+    @Test
+    fun historyBuilder_stripsThinkingBlocksFromPriorAssistantTurns() {
+        val uiHistory = listOf(
+            HistoryMessage(id = 1, role = "user", content = "Сколько 2+2?", timestamp = 100L),
+            HistoryMessage(id = 2, role = "assistant", content = "<think>2+2=4</think>\nЧетыре.", timestamp = 200L),
+            HistoryMessage(id = 3, role = "user", content = "А 3+3?", timestamp = 300L)
+        )
+        val req = ConversationHistoryBuilder.buildRequestMessages(uiHistory)
+        assertEquals(3, req.size)
+        assertFalse(req[1].text.contains("<think>"))
+        assertEquals("Четыре.", req[1].text)
+    }
+
+    @Test
+    fun mathEvaluator_evaluatesArithmeticRussianCommasPercentAndPlots() {
+        assertEquals("14", com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery("2 + 3 * 4")?.formattedValue)
+        assertEquals("5", com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery("сколько будет sqrt(25)")?.formattedValue)
+        assertEquals("3,5", com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery("посчитай 1,5 + 2")?.formattedValue?.replace('.', ','))
+        assertEquals("20", com.koto.companion.domain.math.MathEvaluator.tryEvaluateDirectQuery("10% от 200")?.formattedValue)
+        assertTrue(com.koto.companion.domain.math.MathEvaluator.evaluate("1/0").isFailure)
+        assertNotNull(com.koto.companion.domain.math.MathEvaluator.buildCalculatorHint("вычисли 123 * 45"))
+        val sinVal = com.koto.companion.domain.math.MathEvaluator.evaluateAt("sin(x)", 0.0)
+        assertNotNull(sinVal)
+        assertEquals(0.0, sinVal!!, 1e-6)
+    }
+
+    @Test
+    fun visionCapabilityHelper_marksQwen3TextOnlyAndSupportsCloudVision() {
+        val qwen3 = com.koto.companion.data.localai.LocalModelCatalog.findById("qwen3-0.6b-q4km")
+        assertFalse(com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionLocal(qwen3))
+        assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.isImageMime("image/jpeg"))
+        assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.isImageFileName("photo.PNG"))
+        assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionCloud(AiProviderType.GOOGLE_GEMINI, "gemini-2.5-flash"))
+        val warn = com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage("Qwen3 0.6B", isLocal = true)
+        assertTrue(warn.contains("Qwen3 0.6B"))
+    }
+
+    @Test
+    fun richMarkdownParser_parsesGfmBlocksCodeMathPlotsAndIncompleteStreaming() {
+        val sample = """
+            # Заголовок
+            Текст с **жирным**, *курсивом*, формулой ${'$'}\frac{1}{2}${'$'} и эмодзи 🐱.
+            - [x] Готово
+            - [ ] Осталось
+            | A | B |
+            |---|---|
+            | 1 | 2 |
+            > Цитата
+            ```kotlin
+            fun hi() = 42
+            ```
+            ```plot
+            title: Синусоида
+            expr: sin(x)
+            xmin: -3.14
+            xmax: 3.14
+            ```
+            $$
+            \int_0^1 x^2 \, dx = \frac{1}{3}
+            $$
+        """.trimIndent()
+        val blocks = com.koto.companion.data.markdown.RichMarkdownParser.parseBlocks(sample, isStreaming = false)
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.Heading })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.TaskList })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.Table })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.Blockquote })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.CodeBlock && it.isComplete })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.PlotBlock && it.spec.expression == "sin(x)" })
+        assertTrue(blocks.any { it is com.koto.companion.data.markdown.RichBlock.MathBlock && it.isComplete })
+
+        val partial = "```python\nprint(1)"
+        val streamBlocks = com.koto.companion.data.markdown.RichMarkdownParser.parseBlocks(partial, isStreaming = true)
+        assertTrue(streamBlocks.single() is com.koto.companion.data.markdown.RichBlock.CodeBlock)
+        assertFalse((streamBlocks.single() as com.koto.companion.data.markdown.RichBlock.CodeBlock).isComplete)
+    }
+
+    @Test
+    fun latexAstParserAndSyntaxHighlighter_coverFractionsRootsMatricesChemAndCode() {
+        val fracNode = com.koto.companion.data.markdown.LatexAstParser.parse("""\frac{a+b}{\sqrt{c}}""")
+        val pretty = com.koto.companion.data.markdown.LatexAstParser.toPrettyUnicode("""\frac{\alpha}{\beta} + \ce{H2O}""")
+        assertNotNull(fracNode)
+        assertTrue(pretty.contains("α"))
+        assertTrue(pretty.contains("β"))
+        assertTrue(pretty.contains("H₂O"))
+
+        val mat = com.koto.companion.data.markdown.LatexAstParser.parse("""\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}""")
+        assertTrue(mat is com.koto.companion.data.markdown.LatexNode.Matrix)
+        assertEquals(2, (mat as com.koto.companion.data.markdown.LatexNode.Matrix).rows.size)
+
+        val cases = com.koto.companion.data.markdown.LatexAstParser.parse("""\begin{cases} x, & x \ge 0 \\ -x, & x < 0 \end{cases}""")
+        assertTrue(cases is com.koto.companion.data.markdown.LatexNode.Matrix)
+        assertEquals("cases", (cases as com.koto.companion.data.markdown.LatexNode.Matrix).kind)
+
+        val tokens = com.koto.companion.data.markdown.SyntaxHighlighter.tokenize("fun main() { val x = 123 }", "kotlin")
+        assertTrue(tokens.any { it.kind == com.koto.companion.data.markdown.CodeTokenKind.KEYWORD && it.text == "fun" })
+        assertTrue(tokens.any { it.kind == com.koto.companion.data.markdown.CodeTokenKind.NUMBER && it.text == "123" })
+    }
 }

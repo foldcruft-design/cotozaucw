@@ -41,7 +41,9 @@ class FloatingChatWindow(
     private val onOpenAttach: () -> Unit,
     private val onOpenWorkspace: () -> Unit,
     private val onOpenModels: () -> Unit,
-    private val onClose: () -> Unit
+    private val onClose: () -> Unit,
+    private val onSpeak: (String) -> Unit = {},
+    private val onRegenerate: (String) -> Unit = {}
 ) {
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
@@ -54,6 +56,8 @@ class FloatingChatWindow(
     private var cancelBtn: TextView? = null
     private var confirmRow: LinearLayout? = null
     private var confirmTitle: TextView? = null
+    private var activeStreamWrapper: LinearLayout? = null
+    private var lastPromptSent: String = ""
     private var isVisible = false
     private var lastSummaryRendered: String = ""
 
@@ -313,22 +317,59 @@ class FloatingChatWindow(
         if (text.isEmpty()) return
         inputField?.setText("")
         hideKeyboard()
+        lastPromptSent = text
         appendMessage(isUser = true, text = text)
         onSendCommand(text)
     }
 
-    fun appendMessage(isUser: Boolean, text: String) {
+    fun setGenerating(generating: Boolean) {
+        cancelBtn?.text = if (generating) "Остановить генерацию" else "Остановить выполнение"
+        cancelBtn?.visibility = if (generating) View.VISIBLE else View.GONE
+    }
+
+    fun updateStreamingMessage(markdown: String, isFinal: Boolean = false, tokPerSec: Double = 0.0, modelLabel: String = "") {
         val container = messagesContainer ?: return
         val density = context.resources.displayMetrics.density
-        val bubble = TextView(context).apply {
-            this.text = text
-            setTextColor(if (isUser) 0xFF14181DL.toInt() else 0xFFF2F4F7L.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            background = GradientDrawable().apply {
-                cornerRadius = 14 * density
-                setColor(if (isUser) 0xFFE6E9EEL.toInt() else 0x1FFFFFFF)
+        val wrapper = activeStreamWrapper ?: LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.START
+                bottomMargin = (6 * density).toInt()
             }
-            setPadding((10 * density).toInt(), (7 * density).toInt(), (10 * density).toInt(), (7 * density).toInt())
+        }.also {
+            activeStreamWrapper = it
+            container.addView(it)
+        }
+        wrapper.removeAllViews()
+        val display = markdown.ifEmpty { "Обдумываю ответ…" }
+        val bubble = OverlayRichRenderer.buildRichBubble(
+            context = context,
+            markdown = display,
+            isUser = false,
+            isStreaming = !isFinal,
+            density = density
+        )
+        wrapper.addView(bubble)
+        if (isFinal && markdown.isNotBlank()) {
+            wrapper.addView(buildMessageActionsRow(markdown, modelLabel, tokPerSec, density))
+            activeStreamWrapper = null
+        }
+        scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    fun appendMessage(
+        isUser: Boolean,
+        text: String,
+        modelLabel: String = "",
+        tokPerSec: Double = 0.0
+    ) {
+        val container = messagesContainer ?: return
+        val density = context.resources.displayMetrics.density
+        val wrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -337,9 +378,69 @@ class FloatingChatWindow(
                 bottomMargin = (6 * density).toInt()
             }
         }
-        container.addView(bubble)
+        wrapper.addView(
+            OverlayRichRenderer.buildRichBubble(
+                context = context,
+                markdown = text,
+                isUser = isUser,
+                isStreaming = false,
+                density = density
+            )
+        )
+        if (!isUser && text.length > 1) {
+            wrapper.addView(buildMessageActionsRow(text, modelLabel, tokPerSec, density))
+        }
+        container.addView(wrapper)
         scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
     }
+
+    private fun buildMessageActionsRow(
+        text: String,
+        modelLabel: String,
+        tokPerSec: Double,
+        density: Float
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding((2 * density).toInt(), (3 * density).toInt(), (2 * density).toInt(), 0)
+        if (modelLabel.isNotBlank() || tokPerSec > 0.1) {
+            val meta = buildString {
+                if (modelLabel.isNotBlank()) append(modelLabel.take(18))
+                if (tokPerSec > 0.1) {
+                    if (isNotEmpty()) append(" · ")
+                    append(String.format(java.util.Locale.US, "%.1f tok/s", tokPerSec))
+                }
+            }
+            addView(TextView(context).apply {
+                this.text = meta
+                setTextColor(0xFF8C96A5L.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                setPadding(0, 0, (8 * density).toInt(), 0)
+            })
+        }
+        addView(makeMicroBtn("Копир.", density) { btn ->
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("koto_reply", text))
+            btn.text = "✓"
+        })
+        addView(makeMicroBtn("Озвуч.", density) {
+            onSpeak(text)
+        })
+        if (lastPromptSent.isNotBlank()) {
+            addView(makeMicroBtn("Повтор", density) {
+                onRegenerate(lastPromptSent)
+            })
+        }
+    }
+
+    private fun makeMicroBtn(label: String, density: Float, onClick: (TextView) -> Unit): TextView =
+        TextView(context).apply {
+            text = label
+            setTextColor(0xFF9BAA82L.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
+            setOnClickListener { onClick(this) }
+        }
 
     fun renderAgentSnapshot(snapshot: AgentExecutionSnapshot) {
         statusText?.text = snapshot.statusLabel.ifBlank {

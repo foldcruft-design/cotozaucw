@@ -91,9 +91,26 @@ class KotoVoiceEngine(private val context: Context) {
 
     fun speak(text: String) {
         if (!ttsReady || !currentSettings.ttsEnabled) return
-        val cleaned = text.replace(Regex("[*_`#]"), "").trim()
+        val cleaned = sanitizeForSpeech(text)
         if (cleaned.isEmpty()) return
         tts?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+    }
+
+    private fun sanitizeForSpeech(raw: String): String {
+        val noThink = com.koto.companion.data.localai.StreamingThinkingFilter.stripThinkingBlocks(raw)
+        return noThink
+            // Skip raw plot / code blocks so TTS reads the natural explanation instead of punctuation
+            .replace(Regex("```plot[\\s\\S]*?```", RegexOption.IGNORE_CASE), " график функции ")
+            .replace(Regex("```[A-Za-z0-9_+\\-]*\\s*[\\s\\S]*?```"), " фрагмент кода ")
+            .replace(Regex("\\$\\$[\\s\\S]*?\\$\\$"), " формула ")
+            .replace(Regex("\\\\\\[[\\s\\S]*?\\\\]"), " формула ")
+            .replace(Regex("\\\\ce\\{([^}]+)\\}"), "$1")
+            .replace(Regex("\\$([^$]+)\\$")) { it.groupValues[1].replace(Regex("\\\\[a-zA-Z]+"), " ") }
+            .replace(Regex("\\[([^]]+)]\\([^)]+\\)"), "$1")
+            .replace(Regex("https?://\\S+"), "")
+            .replace(Regex("[*_`#~|>]"), " ")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
     }
 
     fun stopSpeaking() {

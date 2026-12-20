@@ -61,7 +61,8 @@ class KotoRepository(
         modelName: String = "",
         attachmentName: String? = null,
         messageKind: String = MessageKind.CHAT,
-        isError: Boolean = false
+        isError: Boolean = false,
+        tokensPerSec: Double = 0.0
     ): Long {
         val id = db.messageDao().insert(
             MessageEntity(
@@ -72,7 +73,8 @@ class KotoRepository(
                 modelName = modelName,
                 attachmentName = attachmentName,
                 messageKind = messageKind,
-                isError = isError
+                isError = isError,
+                tokensPerSec = tokensPerSec
             )
         )
         if (role == "user" && messageKind == MessageKind.CHAT) {
@@ -118,11 +120,18 @@ class KotoRepository(
         else db.hiddenFileDao().remove(uriString)
     }
 
-    suspend fun buildSystemPromptWithConsent(privacy: PrivacySettings): String =
+    suspend fun buildSystemPromptWithConsent(
+        privacy: PrivacySettings,
+        responseStyle: com.koto.companion.domain.model.ResponseStyle = com.koto.companion.domain.model.ResponseStyle.NORMAL,
+        userQueryHint: String = ""
+    ): String =
         SystemPromptComposer.compose(
             memory = if (privacy.includeMemoryInPrompts) db.memoryDao().getEnabledForAi() else emptyList(),
             notes = if (privacy.includeNotesInPrompts) db.noteDao().getAll().take(12) else emptyList(),
-            tasks = if (privacy.includeTasksInPrompts) db.taskDao().getAll().filter { !it.isDone }.take(15) else emptyList()
+            tasks = if (privacy.includeTasksInPrompts) db.taskDao().getAll().filter { !it.isDone }.take(15) else emptyList(),
+            responseStyle = responseStyle,
+            calculatorHint = com.koto.companion.domain.math.MathEvaluator.buildCalculatorHint(userQueryHint),
+            supportsVision = true
         )
 
     suspend fun exportMemoryJson(): String {
@@ -171,7 +180,12 @@ class KotoRepository(
                 return flowOf(AiStreamEvent.Failed(validation.reason))
             }
             is HistoryValidationResult.Valid -> {
-                val sys = buildSystemPromptWithConsent(privacy)
+                val localSettings = settingsStore.localAiSettingsFlow.first()
+                val sys = buildSystemPromptWithConsent(
+                    privacy = privacy,
+                    responseStyle = localSettings.responseStyle,
+                    userQueryHint = validation.messages.lastOrNull()?.text.orEmpty()
+                )
                 return aiClient.streamChat(
                     provider = provider,
                     apiKey = apiKey,
@@ -190,15 +204,32 @@ object SystemPromptComposer {
     fun compose(
         memory: List<MemoryEntryEntity>,
         notes: List<NoteEntity>,
-        tasks: List<TaskEntity>
+        tasks: List<TaskEntity>,
+        responseStyle: com.koto.companion.domain.model.ResponseStyle = com.koto.companion.domain.model.ResponseStyle.NORMAL,
+        calculatorHint: String? = null,
+        supportsVision: Boolean = true
     ): String {
         val sb = StringBuilder()
         sb.appendLine(
-            "Ты — Koto, дружелюбный и спокойный персональный ИИ-помощник. " +
-                "Помогай с вопросами, учёбой, планированием, переводом, анализом документов, изображений и объяснением кода. " +
-                "Отвечай ясно, структурированно и на языке пользователя. " +
+            "Ты — Koto, спокойный и точный персональный ИИ-помощник. " +
+                "Отвечай естественным, грамотным русским языком (или на языке пользователя). " +
+                "Сначала давай прямой ответ на вопрос, без лишней воды, бессмысленных повторений и скрытых рассуждений. " +
+                "Не выводи теги <think>, </think>, <thought> или служебные маркеры в итоговом ответе. " +
+                responseStyle.instruction
+        )
+        sb.appendLine(
+            "Форматирование: используй Markdown/GFM (заголовки, списки, цитаты, таблицы), " +
+                "блоки кода с указанием языка (```kotlin ... ```), формулы LaTeX (внутри строки \$...\$, отдельным блоком \$\$...\$\$), " +
+                "химические формулы через \\ce{...} (например, \\ce{H2O}), матрицы/системы через \\begin{pmatrix}/\\begin{cases}. " +
+                "Если нужен график функции, оформи блок ```plot со строками `expr: sin(x)`, `min: -6.28`, `max: 6.28`, `title: График`. " +
                 "Не выполняй разрушительные действия без подтверждения."
         )
+        if (!supportsVision) {
+            sb.appendLine("Ограничение модели: ты текстовая модель и не видишь изображения; честно сообщай об этом при запросах про фото.")
+        }
+        if (!calculatorHint.isNullOrBlank()) {
+            sb.appendLine("\n$calculatorHint")
+        }
         if (memory.isNotEmpty()) {
             sb.appendLine("\nКонтекст памяти, разрешённый пользователем:")
             memory.forEach { sb.appendLine("- [${it.category}] ${it.key}: ${it.value}") }
