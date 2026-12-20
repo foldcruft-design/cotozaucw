@@ -32,7 +32,7 @@ class MovementController(
 
     fun onUserInteracted() {
         lastTouchAtMs = System.currentTimeMillis()
-        if (behavior == Behavior.SLEEP) {
+        if (behavior == Behavior.SLEEP || animationController.currentState == MascotState.SLEEP) {
             behavior = Behavior.SIT
             animationController.setState(MascotState.WAKE, 1.2f)
         }

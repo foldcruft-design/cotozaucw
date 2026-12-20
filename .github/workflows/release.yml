@@ -73,6 +73,13 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Print failed unit test details
+        if: failure()
+        run: |
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            grep -rnE '<testcase|<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
+          fi
+
       - name: Build Signed Release APK
         if: steps.signing.outputs.configured == 'true'
         env:

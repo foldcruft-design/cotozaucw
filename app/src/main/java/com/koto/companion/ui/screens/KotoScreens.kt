@@ -28,7 +28,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -44,15 +48,11 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Nightlight
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.VolumeOff
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -327,7 +327,7 @@ fun ChatScreen(
                     vm.updateVoiceSettings(voiceSettings.copy(ttsEnabled = !voiceSettings.ttsEnabled))
                 }) {
                     Icon(
-                        if (voiceSettings.ttsEnabled) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                        if (voiceSettings.ttsEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
                         contentDescription = "Озвучка",
                         tint = g.textPrimary
                     )
@@ -940,7 +940,7 @@ fun WorkspaceScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(app.label, modifier = Modifier.weight(1f), color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = g.textTertiary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, tint = g.textTertiary, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -992,7 +992,7 @@ fun WorkspaceScreen(
                                 if (safTree != null) {
                                     KotoSecondaryButton(
                                         text = "Сортировка",
-                                        icon = Icons.Outlined.Sort,
+                                        icon = Icons.AutoMirrored.Outlined.Sort,
                                         onClick = { vm.sortSafFiles() }
                                     )
                                 }
