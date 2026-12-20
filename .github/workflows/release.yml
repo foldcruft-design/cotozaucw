@@ -86,6 +86,20 @@ jobs:
         if: steps.signing.outputs.configured != 'true'
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Verify built APK integrity
+        run: |
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          for APK_PATH in app/build/outputs/apk/*/*.apk; do
+            echo "Checking APK: $APK_PATH"
+            ls -lh "$APK_PATH"
+            sha256sum "$APK_PATH"
+            unzip -t "$APK_PATH" | tail -n 5
+            "${BUILD_TOOLS}/zipalign" -c 4 "$APK_PATH"
+            if [[ "$APK_PATH" == *"debug"* ]] || [ "${{ steps.signing.outputs.configured }}" = "true" ]; then
+              "${BUILD_TOOLS}/apksigner" verify --verbose "$APK_PATH"
+            fi
+          done
+
       - name: Clean temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/release.jks"
@@ -95,6 +109,8 @@ jobs:
         with:
           name: koto-release-apk
           path: app/build/outputs/apk/**/*.apk
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 90
 
       - name: Publish GitHub Release

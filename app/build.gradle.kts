@@ -34,12 +34,18 @@ android {
         file(keystorePath).exists()
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(keystorePath!!)
                 storePassword = keystorePassword
                 keyAlias = keyAliasEnv
                 keyPassword = keyPasswordEnv
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
@@ -59,6 +65,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -76,6 +83,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += listOf("png", "webp")
+    }
+
     lint {
         abortOnError = false
         warningsAsErrors = false
@@ -84,8 +95,16 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*"
+            )
         }
     }
 }

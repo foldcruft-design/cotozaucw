@@ -62,11 +62,28 @@ jobs:
       - name: Assemble Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Verify Debug APK integrity & signature
+        run: |
+          APK_PATH="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "Debug APK not found!" >&2
+            exit 1
+          fi
+          echo "Checking APK: $APK_PATH"
+          ls -lh "$APK_PATH"
+          sha256sum "$APK_PATH"
+          unzip -t "$APK_PATH" | tail -n 5
+          BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          "${BUILD_TOOLS}/zipalign" -c 4 "$APK_PATH"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "$APK_PATH"
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: koto-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload Lint report
