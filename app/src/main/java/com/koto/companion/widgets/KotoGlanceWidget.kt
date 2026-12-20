@@ -77,11 +77,31 @@ class KotoGlanceWidget : GlanceAppWidget() {
         val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
+        val app = context.applicationContext as? com.koto.companion.KotoApplication
+        val localRuntimeState = app?.localInferenceEngine?.state?.value
+        val deviceSnapshot = if (activeWidget?.template == WidgetTemplate.LOCAL_MODEL) {
+            runCatching { app?.deviceProfiler?.snapshot() }.getOrNull()
+        } else {
+            null
+        }
+        val agentSnapshot = if (activeWidget?.template == WidgetTemplate.AGENT_STATUS) {
+            app?.agentEngine?.snapshot?.value
+        } else {
+            null
+        }
+
         provideContent {
             if (activeWidget == null) {
                 EmptyGlassWidget(context, systemDark, appWidgetId)
             } else {
-                KotoGlassWidgetBody(context, activeWidget, systemDark)
+                KotoGlassWidgetBody(
+                    context = context,
+                    spec = activeWidget,
+                    systemDark = systemDark,
+                    localRuntimeState = localRuntimeState,
+                    deviceSnapshot = deviceSnapshot,
+                    agentSnapshot = agentSnapshot
+                )
             }
         }
     }
@@ -203,7 +223,14 @@ private fun EmptyGlassWidget(context: Context, systemDark: Boolean, appWidgetId:
 }
 
 @Composable
-private fun KotoGlassWidgetBody(context: Context, spec: WidgetSpec, systemDark: Boolean) {
+private fun KotoGlassWidgetBody(
+    context: Context,
+    spec: WidgetSpec,
+    systemDark: Boolean,
+    localRuntimeState: com.koto.companion.data.localai.LocalRuntimeState? = null,
+    deviceSnapshot: com.koto.companion.data.localai.DeviceHardwareSnapshot? = null,
+    agentSnapshot: com.koto.companion.domain.model.AgentExecutionSnapshot? = null
+) {
     val palette = KotoGlassTokens.resolve(spec.style, systemDark)
     val radius = spec.style.cornerRadiusDp.dp
     val innerRadius = (spec.style.cornerRadiusDp - 1).coerceAtLeast(22).dp
@@ -291,8 +318,8 @@ private fun KotoGlassWidgetBody(context: Context, spec: WidgetSpec, systemDark: 
                     WidgetTemplate.PROGRESS -> ProgressContent(spec, palette)
                     WidgetTemplate.WEATHER -> WeatherContent(spec, palette)
                     WidgetTemplate.NOTE -> NoteContent(spec, palette)
-                    WidgetTemplate.LOCAL_MODEL -> LocalModelStatusContent(context, palette)
-                    WidgetTemplate.AGENT_STATUS -> AgentStatusContent(context, spec, palette)
+                    WidgetTemplate.LOCAL_MODEL -> LocalModelStatusContent(localRuntimeState, deviceSnapshot, palette)
+                    WidgetTemplate.AGENT_STATUS -> AgentStatusContent(agentSnapshot, spec, palette)
                 }
             }
         }
@@ -693,10 +720,11 @@ private fun NoteContent(spec: WidgetSpec, palette: KotoGlassPalette) {
 }
 
 @Composable
-private fun LocalModelStatusContent(context: Context, palette: KotoGlassPalette) {
-    val app = context.applicationContext as? com.koto.companion.KotoApplication
-    val rt = app?.localInferenceEngine?.state?.value
-    val hw = runCatching { app?.deviceProfiler?.snapshot() }.getOrNull()
+private fun LocalModelStatusContent(
+    rt: com.koto.companion.data.localai.LocalRuntimeState?,
+    hw: com.koto.companion.data.localai.DeviceHardwareSnapshot?,
+    palette: KotoGlassPalette
+) {
     val modelLine = rt?.loadedModelName?.ifBlank { "Не загружена" } ?: "Офлайн"
     val metricLine = when {
         rt != null && rt.lastDecodeTokPerSec > 0.1 ->
@@ -738,9 +766,11 @@ private fun LocalModelStatusContent(context: Context, palette: KotoGlassPalette)
 }
 
 @Composable
-private fun AgentStatusContent(context: Context, spec: WidgetSpec, palette: KotoGlassPalette) {
-    val app = context.applicationContext as? com.koto.companion.KotoApplication
-    val snap = app?.agentEngine?.snapshot?.value
+private fun AgentStatusContent(
+    snap: com.koto.companion.domain.model.AgentExecutionSnapshot?,
+    spec: WidgetSpec,
+    palette: KotoGlassPalette
+) {
     val pct = if (snap != null && snap.isRunning) (snap.progress * 100f).toInt().coerceIn(0, 100)
     else (spec.completionRatio() * 100f).toInt()
     val status = snap?.statusLabel?.ifBlank { "Ожидание поручений" } ?: spec.subtitle.ifBlank { "Ожидание поручений" }

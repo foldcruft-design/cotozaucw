@@ -2,8 +2,8 @@
   "projectName": "Koto — AI Companion",
   "packageName": "com.koto.companion",
   "zipUrl": "/downloads/koto-android-companion.zip",
-  "zipSizeBytes": 5879157,
-  "uncompressedBytes": 6711670,
+  "zipSizeBytes": 5879318,
+  "uncompressedBytes": 6712614,
   "fileCount": 103,
   "files": [
     {
@@ -224,7 +224,7 @@
     },
     {
       "path": "app/src/main/java/com/koto/companion/widgets/KotoGlanceWidget.kt",
-      "sizeBytes": 32866
+      "sizeBytes": 33810
     },
     {
       "path": "app/src/main/java/com/koto/companion/widgets/KotoWidgetManager.kt",
