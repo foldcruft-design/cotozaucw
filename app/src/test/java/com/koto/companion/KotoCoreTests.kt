@@ -834,7 +834,7 @@ class KotoCoreTests {
         assertFalse(com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionLocal(qwen3))
         assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.isImageMime("image/jpeg"))
         assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.isImageFileName("photo.PNG"))
-        assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionCloud(AiProviderType.GOOGLE_GEMINI, "gemini-2.5-flash"))
+        assertTrue(com.koto.companion.data.localai.VisionCapabilityHelper.supportsVisionCloud(AiProviderType.GEMINI, "gemini-2.5-flash"))
         val warn = com.koto.companion.data.localai.VisionCapabilityHelper.unsupportedImageMessage("Qwen3 0.6B", isLocal = true)
         assertTrue(warn.contains("Qwen3 0.6B"))
     }

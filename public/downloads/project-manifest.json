@@ -1,8 +1,8 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 5922290,
+  "sizeBytes": 5922291,
   "fileCount": 108,
-  "sha256": "67b45eba28e2d206690555f372ce3eb753c20fa746f737462e59b7dc35781fae",
+  "sha256": "80c2c2ef65d93e5e3493cba53e7fcf5e1b33900449a2e7922804c9b05ee8ab16",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
