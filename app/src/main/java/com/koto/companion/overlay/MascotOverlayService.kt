@@ -213,7 +213,34 @@ class MascotOverlayService : LifecycleService() {
             },
             onCancelAgent = {
                 app.agentEngine.stopCurrentTask()
+                app.localInferenceEngine.stopGeneration()
                 animationController.setState(MascotState.CONFUSED, 1.4f)
+            },
+            onApproveStep = { app.agentEngine.approveConfirmation() },
+            onDeclineStep = { app.agentEngine.declineConfirmation() },
+            onOpenAttach = {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(EXTRA_OPEN_CHAT, true)
+                    }
+                )
+            },
+            onOpenWorkspace = {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(EXTRA_OPEN_WORKSPACE, true)
+                    }
+                )
+            },
+            onOpenModels = {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(EXTRA_OPEN_MODELS, true)
+                    }
+                )
             },
             onClose = {
                 movementController.paused = false
@@ -234,7 +261,9 @@ class MascotOverlayService : LifecycleService() {
                     val mp = mascotParams ?: return@MascotRenderer
                     movementController.paused = true
                     animationController.setState(MascotState.CURIOUS, 1.8f)
-                    chatWindow.show(mp.x, mp.y, mp.width)
+                    val rt = app.localInferenceEngine.state.value
+                    val label = if (rt.loadedModelName.isNotBlank()) "${rt.loadedModelName} · ${rt.statusNote}" else rt.statusNote
+                    chatWindow.show(mp.x, mp.y, mp.width, activeModelLabel = label)
                 }
             },
             onPetted = {
@@ -306,6 +335,19 @@ class MascotOverlayService : LifecycleService() {
             }
         }
         lifecycleScope.launch {
+            app.localInferenceEngine.state.collectLatest { rt ->
+                if (rt.isGenerating) {
+                    animationController.setState(MascotState.THINKING)
+                } else if (rt.isLoading) {
+                    animationController.setState(MascotState.CURIOUS)
+                }
+                if (chatWindow.isShowing()) {
+                    val label = if (rt.loadedModelName.isNotBlank()) "${rt.loadedModelName} · ${rt.statusNote}" else rt.statusNote
+                    chatWindow.updateRuntimeLabel(label)
+                }
+            }
+        }
+        lifecycleScope.launch {
             ProactiveAssistant.events.collectLatest { msg ->
                 if (!currentSettings.proactiveHintsEnabled || !lastDecision.shouldShowMascot) return@collectLatest
                 animationController.setState(
@@ -371,6 +413,9 @@ class MascotOverlayService : LifecycleService() {
             null
         }
         val inGame = fgPkg != null && gameModeMonitor.isGamePackage(fgPkg)
+        if (inGame && currentSettings.smartGameMode) {
+            (application as? KotoApplication)?.localInferenceEngine?.onGameModeChanged(true)
+        }
         val inExcluded = fgPkg != null && currentSettings.excludedPackages.contains(fgPkg)
         val onHome = fgPkg == null || gameModeMonitor.isDefaultLauncher(fgPkg)
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -515,7 +560,7 @@ class MascotOverlayService : LifecycleService() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = 20 * density
-                setColor(0xE81C2128.toInt())
+                setColor(0xE81C2128L.toInt())
                 setStroke((1 * density).toInt(), 0x45FFFFFF)
             }
             elevation = 10 * density
@@ -530,14 +575,14 @@ class MascotOverlayService : LifecycleService() {
         }
         card.addView(TextView(this).apply {
             text = title
-            setTextColor(0xFFE7ECF2.toInt())
+            setTextColor(0xFFE7ECF2L.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 1
         })
         card.addView(TextView(this).apply {
             text = body.take(110)
-            setTextColor(0xFFB8C0CC.toInt())
+            setTextColor(0xFFB8C0CCL.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             maxLines = 2
         })
@@ -576,7 +621,7 @@ class MascotOverlayService : LifecycleService() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = 20 * density
-                setColor(0xEE1A1E24.toInt())
+                setColor(0xEE1A1E24L.toInt())
                 setStroke((1 * density).toInt(), 0x3AFFFFFF)
             }
             elevation = 12 * density
@@ -634,7 +679,7 @@ class MascotOverlayService : LifecycleService() {
         items.forEach { (label, action) ->
             card.addView(TextView(this).apply {
                 text = label
-                setTextColor(if (label.startsWith("Отключить")) 0xFFE07A7A.toInt() else Color.WHITE)
+                setTextColor(if (label.startsWith("Отключить")) 0xFFE07A7AL.toInt() else Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
                 setOnClickListener {
@@ -739,6 +784,8 @@ class MascotOverlayService : LifecycleService() {
         const val ACTION_OPEN_CHAT = "com.koto.companion.action.CHAT_OVERLAY"
         const val ACTION_STOP = "com.koto.companion.action.STOP_OVERLAY"
         const val EXTRA_OPEN_CHAT = "extra_open_chat"
+        const val EXTRA_OPEN_WORKSPACE = "extra_open_workspace"
+        const val EXTRA_OPEN_MODELS = "extra_open_models"
         private const val BASE_SIZE_DP = 116
 
         fun start(context: Context) {

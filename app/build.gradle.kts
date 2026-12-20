@@ -21,6 +21,31 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
+        val enableVulkan = (project.findProperty("KOTO_ENABLE_VULKAN") as? String)?.equals("true", ignoreCase = true) == true
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DKOTO_ENABLE_VULKAN=${if (enableVulkan) "ON" else "OFF"}"
+                )
+                cppFlags += listOf("-std=c++17", "-O3")
+            }
+        }
+    }
+
+    ndkVersion = "26.3.11579264"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     val keystorePath = System.getenv("KEYSTORE_PATH")
@@ -84,7 +109,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("png", "webp")
+        noCompress += listOf("png", "webp", "gguf")
     }
 
     lint {

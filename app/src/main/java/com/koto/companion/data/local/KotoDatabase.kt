@@ -105,6 +105,67 @@ data class WidgetEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "local_models")
+data class LocalModelEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val family: String,
+    val fileName: String,
+    val localPath: String,
+    val quantization: String,
+    val paramCountLabel: String,
+    val fileSizeBytes: Long,
+    val downloadedBytes: Long = 0L,
+    val ramEstimateMb: Long,
+    val purpose: String,
+    val expectedSha256: String = "",
+    val actualSha256: String = "",
+    val status: String, // "NOT_DOWNLOADED" | "DOWNLOADING" | "PAUSED" | "READY" | "CORRUPT"
+    val benchTokPerSec: Double = 0.0,
+    val benchPrefillTokPerSec: Double = 0.0,
+    val benchLoadMs: Long = 0L,
+    val benchRamMb: Long = 0L,
+    val isUserImported: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "agent_checkpoints")
+data class AgentCheckpointEntity(
+    @PrimaryKey val runId: String,
+    val goal: String,
+    val currentStepIndex: Int,
+    val stepsJson: String,
+    val summarySoFar: String,
+    val workspaceUri: String,
+    val status: String, // "RUNNING" | "PAUSED" | "FAILED" | "VERIFIED" | "CANCELLED"
+    val errorLog: String,
+    val updatedAt: Long
+)
+
+@Entity(tableName = "workspace_snapshots")
+data class WorkspaceSnapshotEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val treeUri: String,
+    val relativePath: String,
+    val contentBefore: String,
+    val note: String,
+    val createdAt: Long
+)
+
+@Entity(tableName = "workspace_index")
+data class WorkspaceIndexEntity(
+    @PrimaryKey val id: String,
+    val treeUri: String,
+    val relativePath: String,
+    val language: String,
+    val lineCount: Int,
+    val symbolsJson: String,
+    val importsJson: String,
+    val summary: String,
+    val contentHash: String,
+    val updatedAt: Long
+)
+
 @Dao
 interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
@@ -264,6 +325,78 @@ interface WidgetDao {
     suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long)
 }
 
+@Dao
+interface LocalModelDao {
+    @Query("SELECT * FROM local_models ORDER BY isUserImported DESC, updatedAt DESC")
+    fun observeAll(): Flow<List<LocalModelEntity>>
+
+    @Query("SELECT * FROM local_models ORDER BY isUserImported DESC, updatedAt DESC")
+    suspend fun getAll(): List<LocalModelEntity>
+
+    @Query("SELECT * FROM local_models WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): LocalModelEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: LocalModelEntity)
+
+    @Query("DELETE FROM local_models WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("UPDATE local_models SET benchTokPerSec = :decodeTps, benchPrefillTokPerSec = :prefillTps, benchLoadMs = :loadMs, benchRamMb = :ramMb, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateBenchmark(id: String, decodeTps: Double, prefillTps: Double, loadMs: Long, ramMb: Long, updatedAt: Long)
+}
+
+@Dao
+interface AgentCheckpointDao {
+    @Query("SELECT * FROM agent_checkpoints ORDER BY updatedAt DESC LIMIT 20")
+    fun observeRecent(): Flow<List<AgentCheckpointEntity>>
+
+    @Query("SELECT * FROM agent_checkpoints WHERE status IN ('RUNNING', 'PAUSED', 'FAILED') ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatestResumable(): AgentCheckpointEntity?
+
+    @Query("SELECT * FROM agent_checkpoints WHERE runId = :runId LIMIT 1")
+    suspend fun getById(runId: String): AgentCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: AgentCheckpointEntity)
+
+    @Query("DELETE FROM agent_checkpoints WHERE runId = :runId")
+    suspend fun deleteById(runId: String)
+}
+
+@Dao
+interface WorkspaceSnapshotDao {
+    @Query("SELECT * FROM workspace_snapshots WHERE treeUri = :treeUri ORDER BY createdAt DESC LIMIT 60")
+    fun observeForTree(treeUri: String): Flow<List<WorkspaceSnapshotEntity>>
+
+    @Query("SELECT * FROM workspace_snapshots WHERE treeUri = :treeUri AND relativePath = :relativePath ORDER BY createdAt DESC LIMIT 20")
+    suspend fun getForFile(treeUri: String, relativePath: String): List<WorkspaceSnapshotEntity>
+
+    @Query("SELECT * FROM workspace_snapshots WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): WorkspaceSnapshotEntity?
+
+    @Insert
+    suspend fun insert(entity: WorkspaceSnapshotEntity): Long
+
+    @Query("DELETE FROM workspace_snapshots WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface WorkspaceIndexDao {
+    @Query("SELECT * FROM workspace_index WHERE treeUri = :treeUri ORDER BY relativePath ASC")
+    fun observeForTree(treeUri: String): Flow<List<WorkspaceIndexEntity>>
+
+    @Query("SELECT * FROM workspace_index WHERE treeUri = :treeUri ORDER BY relativePath ASC")
+    suspend fun getForTree(treeUri: String): List<WorkspaceIndexEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<WorkspaceIndexEntity>)
+
+    @Query("DELETE FROM workspace_index WHERE treeUri = :treeUri")
+    suspend fun clearForTree(treeUri: String)
+}
+
 @Database(
     entities = [
         ConversationEntity::class,
@@ -273,9 +406,13 @@ interface WidgetDao {
         MemoryEntryEntity::class,
         HiddenFileEntity::class,
         AgentRunEntity::class,
-        WidgetEntity::class
+        WidgetEntity::class,
+        LocalModelEntity::class,
+        AgentCheckpointEntity::class,
+        WorkspaceSnapshotEntity::class,
+        WorkspaceIndexEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class KotoDatabase : RoomDatabase() {
@@ -287,6 +424,10 @@ abstract class KotoDatabase : RoomDatabase() {
     abstract fun hiddenFileDao(): HiddenFileDao
     abstract fun agentRunDao(): AgentRunDao
     abstract fun widgetDao(): WidgetDao
+    abstract fun localModelDao(): LocalModelDao
+    abstract fun agentCheckpointDao(): AgentCheckpointDao
+    abstract fun workspaceSnapshotDao(): WorkspaceSnapshotDao
+    abstract fun workspaceIndexDao(): WorkspaceIndexDao
 
     companion object {
         @Volatile
@@ -317,6 +458,80 @@ abstract class KotoDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS local_models (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        displayName TEXT NOT NULL,
+                        family TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        localPath TEXT NOT NULL,
+                        quantization TEXT NOT NULL,
+                        paramCountLabel TEXT NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        downloadedBytes INTEGER NOT NULL DEFAULT 0,
+                        ramEstimateMb INTEGER NOT NULL,
+                        purpose TEXT NOT NULL,
+                        expectedSha256 TEXT NOT NULL DEFAULT '',
+                        actualSha256 TEXT NOT NULL DEFAULT '',
+                        status TEXT NOT NULL,
+                        benchTokPerSec REAL NOT NULL DEFAULT 0.0,
+                        benchPrefillTokPerSec REAL NOT NULL DEFAULT 0.0,
+                        benchLoadMs INTEGER NOT NULL DEFAULT 0,
+                        benchRamMb INTEGER NOT NULL DEFAULT 0,
+                        isUserImported INTEGER NOT NULL DEFAULT 0,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_checkpoints (
+                        runId TEXT NOT NULL PRIMARY KEY,
+                        goal TEXT NOT NULL,
+                        currentStepIndex INTEGER NOT NULL,
+                        stepsJson TEXT NOT NULL,
+                        summarySoFar TEXT NOT NULL,
+                        workspaceUri TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        errorLog TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS workspace_snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        treeUri TEXT NOT NULL,
+                        relativePath TEXT NOT NULL,
+                        contentBefore TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS workspace_index (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        treeUri TEXT NOT NULL,
+                        relativePath TEXT NOT NULL,
+                        language TEXT NOT NULL,
+                        lineCount INTEGER NOT NULL,
+                        symbolsJson TEXT NOT NULL,
+                        importsJson TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        contentHash TEXT NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): KotoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -324,7 +539,7 @@ abstract class KotoDatabase : RoomDatabase() {
                     KotoDatabase::class.java,
                     "koto_companion.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

@@ -18,6 +18,7 @@ import com.koto.companion.widgets.WidgetTemplate
 import com.koto.companion.widgets.WidgetTint
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
@@ -51,7 +52,11 @@ class ToolExecutor(
     private val context: Context,
     private val db: KotoDatabase,
     private val safManager: SafFileManager,
-    private val calendarApps: CalendarAndAppsHelper
+    private val calendarApps: CalendarAndAppsHelper,
+    private val workspaceManager: com.koto.companion.workspace.KotoWorkspaceManager? = null,
+    private val localEngine: com.koto.companion.data.localai.LocalInferenceEngine? = null,
+    private val deviceProfiler: com.koto.companion.data.localai.DeviceProfiler? = null,
+    private val settingsStore: com.koto.companion.data.local.SettingsStore? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val http = OkHttpClient.Builder()
@@ -376,6 +381,86 @@ class ToolExecutor(
                         undo = UndoRecord("delete_task", id.toString())
                     )
                 }
+                "workspace_tree" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val depth = (intVal("maxDepth") ?: 4).coerceIn(1, 6)
+                    val nodes = wm.loadTree(tree, maxDepth = depth, maxNodes = 80)
+                    if (nodes.isEmpty()) ToolExecutionResult(true, "Папка проекта пуста.")
+                    else ToolExecutionResult(true, nodes.joinToString("\n") { "  ".repeat(it.depth) + (if (it.isDirectory) "▸ " else "· ") + it.name })
+                }
+                "workspace_read" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val path = str("path")
+                    wm.readFile(tree, path, maxBytes = 12_000).fold(
+                        onSuccess = { ToolExecutionResult(true, "Файл $path:\n$it") },
+                        onFailure = { ToolExecutionResult(false, it.message ?: "Ошибка чтения") }
+                    )
+                }
+                "workspace_write" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val path = str("path")
+                    val content = str("content")
+                    val note = str("note").ifEmpty { "Правка агента Koto" }
+                    wm.writeFile(tree, path, content, note).fold(
+                        onSuccess = { ToolExecutionResult(true, "Файл «$it» сохранён (предыдущая версия сохранена в истории).") },
+                        onFailure = { ToolExecutionResult(false, it.message ?: "Ошибка записи файла") }
+                    )
+                }
+                "workspace_search" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val hits = wm.searchInProject(tree, str("query"), maxHits = 20)
+                    if (hits.isEmpty()) ToolExecutionResult(true, "Совпадений в проекте не найдено.")
+                    else ToolExecutionResult(true, hits.joinToString("\n") { "${it.relativePath}:${it.lineNumber}  ${it.linePreview}" })
+                }
+                "workspace_index" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    wm.indexProject(tree).fold(
+                        onSuccess = { ToolExecutionResult(true, "Проиндексировано файлов проекта: $it (символы, импорты и RAG готовы).") },
+                        onFailure = { ToolExecutionResult(false, it.message ?: "Ошибка индексации") }
+                    )
+                }
+                "workspace_scaffold" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val kindRaw = str("kind").uppercase()
+                    val kind = runCatching { com.koto.companion.workspace.ProjectScaffoldKind.valueOf(kindRaw) }
+                        .getOrDefault(com.koto.companion.workspace.ProjectScaffoldKind.WEB_APP)
+                    val name = str("name").ifEmpty { "KotoProject" }
+                    wm.scaffoldProject(tree, kind, name).fold(
+                        onSuccess = { ToolExecutionResult(true, "Создан шаблон ${kind.label} «$name» ($it файлов).") },
+                        onFailure = { ToolExecutionResult(false, it.message ?: "Ошибка создания шаблона") }
+                    )
+                }
+                "workspace_export_zip" -> {
+                    val tree = safTreeUri ?: return noSaf()
+                    val wm = workspaceManager ?: return ToolExecutionResult(false, "Модуль Workspace не инициализирован.")
+                    val name = str("name").ifEmpty { "koto-workspace" }
+                    wm.exportProjectZip(tree, name).fold(
+                        onSuccess = { ToolExecutionResult(true, "ZIP-архив создан: ${it.name} (${it.length() / 1024} КБ).") },
+                        onFailure = { ToolExecutionResult(false, it.message ?: "Ошибка сборки ZIP") }
+                    )
+                }
+                "local_model_status" -> {
+                    val eng = localEngine?.state?.value
+                    val hw = deviceProfiler?.snapshot()
+                    val status = buildString {
+                        appendLine("Движок: ${if (hw?.capabilities?.hasLlamaCpp == true) "llama.cpp (b4900)" else "нативный модуль не собран"}")
+                        if (eng != null) {
+                            appendLine("Модель: ${eng.loadedModelName.ifBlank { "не загружена" }}")
+                            appendLine("Статус: ${eng.statusNote}")
+                        }
+                        if (hw != null) {
+                            appendLine("RAM: свободно ${hw.availableRamMb} / ${hw.totalRamMb} МБ (бюджет ${hw.safeModelBudgetMb} МБ)")
+                            append("Температура: ${hw.batteryTempC} °C (${hw.thermalLevel.label})")
+                        }
+                    }
+                    ToolExecutionResult(true, status.trim())
+                }
                 else -> ToolExecutionResult(false, "Неизвестный инструмент: $toolName")
             }
         } catch (e: Exception) {
@@ -384,6 +469,12 @@ class ToolExecutor(
     }
 
     private suspend fun webSearch(query: String): ToolExecutionResult = withContext(Dispatchers.IO) {
+        val localMode = settingsStore?.localAiSettingsFlow?.let { flow ->
+            runCatching { flow.first() }.getOrNull()
+        }
+        if (localMode?.routerMode == com.koto.companion.data.localai.RouterMode.OFFLINE) {
+            return@withContext ToolExecutionResult(false, "Поиск в интернете заблокирован: активен режим Offline.")
+        }
         if (query.isBlank()) return@withContext ToolExecutionResult(false, "Укажите поисковый запрос.")
         val encoded = URLEncoder.encode(query, "UTF-8")
         val req = Request.Builder()

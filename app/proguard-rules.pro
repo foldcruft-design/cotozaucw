@@ -3,6 +3,11 @@
 -keepclassmembers class kotlinx.serialization.json.** { *; }
 -keep class com.koto.companion.data.ai.** { *; }
 -keep class com.koto.companion.data.local.** { *; }
+-keep class com.koto.companion.data.localai.LlamaBridge { *; }
+-keep interface com.koto.companion.data.localai.LlamaTokenCallback { *; }
+-keep class com.koto.companion.data.localai.** { *; }
 -keep class com.koto.companion.domain.model.** { *; }
+-keep class com.koto.companion.widgets.** { *; }
+-keep class com.koto.companion.workspace.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**

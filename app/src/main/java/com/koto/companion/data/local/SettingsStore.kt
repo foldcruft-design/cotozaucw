@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.koto.companion.data.localai.PerformanceProfile
+import com.koto.companion.data.localai.RouterMode
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
@@ -16,6 +18,18 @@ import com.koto.companion.domain.model.VoiceSettings
 import com.koto.companion.domain.model.WalkFrequency
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+data class LocalAiSettings(
+    val routerMode: RouterMode = RouterMode.BALANCED,
+    val allowCloudFallback: Boolean = false,
+    val selectedLocalModelId: String = "",
+    val performanceProfile: PerformanceProfile = PerformanceProfile.BALANCED,
+    val ctxOverride: Int = 0, // 0 = auto
+    val threadsOverride: Int = 0, // 0 = auto
+    val kvCacheType: String = "auto", // "auto" | "f16" | "q8_0" | "q4_0"
+    val autoUnloadInGameMode: Boolean = true,
+    val autoShrinkCtxOnLowRam: Boolean = true
+)
 
 private val Context.dataStore by preferencesDataStore(name = "koto_preferences")
 
@@ -81,6 +95,22 @@ class SettingsStore(private val context: Context) {
     }
 
     val safTreeUriFlow: Flow<String?> = context.dataStore.data.map { it[KEY_SAF_TREE_URI] }
+
+    val localAiSettingsFlow: Flow<LocalAiSettings> = context.dataStore.data.map { prefs ->
+        val rawRouter = prefs[KEY_ROUTER_MODE] ?: RouterMode.BALANCED.name
+        val rawProfile = prefs[KEY_PERF_PROFILE] ?: PerformanceProfile.BALANCED.name
+        LocalAiSettings(
+            routerMode = runCatching { RouterMode.valueOf(rawRouter) }.getOrDefault(RouterMode.BALANCED),
+            allowCloudFallback = prefs[KEY_ALLOW_CLOUD_FALLBACK] ?: false,
+            selectedLocalModelId = prefs[KEY_SELECTED_LOCAL_MODEL].orEmpty(),
+            performanceProfile = runCatching { PerformanceProfile.valueOf(rawProfile) }.getOrDefault(PerformanceProfile.BALANCED),
+            ctxOverride = prefs[KEY_LOCAL_CTX_OVERRIDE] ?: 0,
+            threadsOverride = prefs[KEY_LOCAL_THREADS_OVERRIDE] ?: 0,
+            kvCacheType = prefs[KEY_LOCAL_KV_CACHE] ?: "auto",
+            autoUnloadInGameMode = prefs[KEY_AUTO_UNLOAD_GAME] ?: true,
+            autoShrinkCtxOnLowRam = prefs[KEY_AUTO_SHRINK_CTX] ?: true
+        )
+    }
 
     fun observeProviderBaseUrl(type: AiProviderType): Flow<String> = context.dataStore.data.map {
         it[stringPreferencesKey("base_url_${type.name}")] ?: type.defaultBaseUrl
@@ -180,6 +210,20 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun saveLocalAiSettings(settings: LocalAiSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_ROUTER_MODE] = settings.routerMode.name
+            prefs[KEY_ALLOW_CLOUD_FALLBACK] = settings.allowCloudFallback
+            prefs[KEY_SELECTED_LOCAL_MODEL] = settings.selectedLocalModelId
+            prefs[KEY_PERF_PROFILE] = settings.performanceProfile.name
+            prefs[KEY_LOCAL_CTX_OVERRIDE] = settings.ctxOverride
+            prefs[KEY_LOCAL_THREADS_OVERRIDE] = settings.threadsOverride
+            prefs[KEY_LOCAL_KV_CACHE] = settings.kvCacheType
+            prefs[KEY_AUTO_UNLOAD_GAME] = settings.autoUnloadInGameMode
+            prefs[KEY_AUTO_SHRINK_CTX] = settings.autoShrinkCtxOnLowRam
+        }
+    }
+
     companion object {
         private val KEY_ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
@@ -214,5 +258,14 @@ class SettingsStore(private val context: Context) {
         private val KEY_SHARE_NOTES = booleanPreferencesKey("privacy_share_notes")
         private val KEY_SHARE_TASKS = booleanPreferencesKey("privacy_share_tasks")
         private val KEY_SAF_TREE_URI = stringPreferencesKey("saf_tree_uri")
+        private val KEY_ROUTER_MODE = stringPreferencesKey("local_router_mode")
+        private val KEY_ALLOW_CLOUD_FALLBACK = booleanPreferencesKey("local_allow_cloud")
+        private val KEY_SELECTED_LOCAL_MODEL = stringPreferencesKey("local_selected_model")
+        private val KEY_PERF_PROFILE = stringPreferencesKey("local_perf_profile")
+        private val KEY_LOCAL_CTX_OVERRIDE = intPreferencesKey("local_ctx_override")
+        private val KEY_LOCAL_THREADS_OVERRIDE = intPreferencesKey("local_threads_override")
+        private val KEY_LOCAL_KV_CACHE = stringPreferencesKey("local_kv_cache")
+        private val KEY_AUTO_UNLOAD_GAME = booleanPreferencesKey("local_auto_unload_game")
+        private val KEY_AUTO_SHRINK_CTX = booleanPreferencesKey("local_auto_shrink_ctx")
     }
 }

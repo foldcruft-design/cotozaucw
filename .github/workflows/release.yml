@@ -10,6 +10,11 @@ on:
         description: 'Release tag (e.g. v1.0.0)'
         required: false
         default: ''
+      enable_vulkan:
+        description: 'Build experimental Vulkan backend for Adreno GPUs'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,7 +34,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK, NDK & CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
@@ -42,7 +47,25 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="${SDK_ROOT}" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+      - name: Cache llama.cpp (b4900)
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/cpp/llama.cpp
+          key: llama-cpp-b4900
+
+      - name: Fetch llama.cpp (b4900)
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf app/src/main/cpp/llama.cpp
+          git clone --depth 1 --branch b4900 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
       - name: Cache & setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -92,18 +115,6 @@ jobs:
           fi
           tail -n 20 /tmp/gradle-test.log
 
-      - name: Print failed unit test details
-        if: failure()
-        run: |
-          if [ -f /tmp/gradle-test.log ]; then
-            echo "=== Gradle Error Summary ==="
-            grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED' /tmp/gradle-test.log | head -n 80 || true
-          fi
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            echo "=== Failed Test Cases ==="
-            grep -rnE '<testcase|<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
-          fi
-
       - name: Build Signed Release APK
         if: steps.signing.outputs.configured == 'true'
         env:
@@ -111,13 +122,16 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+          ENABLE_VULKAN: ${{ github.event.inputs.enable_vulkan == 'true' && 'true' || 'false' }}
+        run: ./gradlew assembleRelease -PKOTO_ENABLE_VULKAN="${ENABLE_VULKAN}" --stacktrace
 
       - name: Build Fallback Debug APK (when secrets are absent)
         if: steps.signing.outputs.configured != 'true'
-        run: ./gradlew assembleDebug --stacktrace
+        env:
+          ENABLE_VULKAN: ${{ github.event.inputs.enable_vulkan == 'true' && 'true' || 'false' }}
+        run: ./gradlew assembleDebug -PKOTO_ENABLE_VULKAN="${ENABLE_VULKAN}" --stacktrace
 
-      - name: Verify built APK integrity
+      - name: Verify built APK integrity & native libs
         run: |
           BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
           for APK_PATH in app/build/outputs/apk/*/*.apk; do
@@ -125,6 +139,8 @@ jobs:
             ls -lh "$APK_PATH"
             sha256sum "$APK_PATH"
             unzip -t "$APK_PATH" | tail -n 5
+            echo "Checking native ARM64 llama.cpp library:"
+            unzip -l "$APK_PATH" | grep 'lib/arm64-v8a/libkoto_llama.so'
             "${BUILD_TOOLS}/zipalign" -c 4 "$APK_PATH"
             if [[ "$APK_PATH" == *"debug"* ]] || [ "${{ steps.signing.outputs.configured }}" = "true" ]; then
               "${BUILD_TOOLS}/apksigner" verify --verbose "$APK_PATH"

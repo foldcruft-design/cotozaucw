@@ -637,6 +637,33 @@ private fun KotoGlassWidgetPreviewCard(
                 WidgetTemplate.NOTE -> {
                     Text(spec.noteBody.ifBlank { "Заметка пуста" }, color = primary, fontSize = 13.sp, maxLines = 4)
                 }
+                WidgetTemplate.LOCAL_MODEL -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Офлайн llama.cpp", color = primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(spec.subtitle.ifBlank { "ARM64 · готово к загрузке GGUF" }, color = secondary, fontSize = 12.sp, maxLines = 2)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            spec.items.take(2).forEach { item ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(chip)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(item.label, color = primary, fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                WidgetTemplate.AGENT_STATUS -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(spec.subtitle.ifBlank { "Ожидание поручений" }, color = primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                        ProgressVisualMeter(spec.style.progressStyle, if (spec.progressTotal > 0) spec.completionRatio() else 0.25f, accent, track)
+                        spec.items.take(2).forEach { item ->
+                            Text("· ${item.label}", color = secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
             }
         }
     }

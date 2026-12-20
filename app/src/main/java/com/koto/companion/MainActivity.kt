@@ -44,6 +44,8 @@ import com.koto.companion.ui.components.KotoBackdrop
 import com.koto.companion.ui.components.KotoFloatingDock
 import com.koto.companion.ui.screens.ChatScreen
 import com.koto.companion.ui.screens.HomeCompanionScreen
+import com.koto.companion.ui.screens.KotoWorkspaceScreen
+import com.koto.companion.ui.screens.LocalModelsScreen
 import com.koto.companion.ui.screens.ProviderDetailScreen
 import com.koto.companion.ui.screens.ProvidersCatalogScreen
 import com.koto.companion.ui.screens.SettingsMemoryScreen
@@ -62,6 +64,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val openWidgetsOnLaunch = intent?.getBooleanExtra(EXTRA_OPEN_WIDGETS, false) == true
+        val openWorkspaceOnLaunch = intent?.getBooleanExtra(MascotOverlayService.EXTRA_OPEN_WORKSPACE, false) == true
+        val openModelsOnLaunch = intent?.getBooleanExtra(MascotOverlayService.EXTRA_OPEN_MODELS, false) == true
         val initialTab = if (intent?.getBooleanExtra(MascotOverlayService.EXTRA_OPEN_CHAT, false) == true) 1 else 0
 
         setContent {
@@ -77,6 +81,8 @@ class MainActivity : ComponentActivity() {
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
                 var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
                 var showWidgetStudio by remember { mutableStateOf(openWidgetsOnLaunch) }
+                var showLocalModels by remember { mutableStateOf(openModelsOnLaunch) }
+                var showKotoWorkspace by remember { mutableStateOf(openWorkspaceOnLaunch) }
                 var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
                 val micLauncher = rememberLauncherForActivityResult(
@@ -107,6 +113,10 @@ class MainActivity : ComponentActivity() {
                 val attachmentLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument()
                 ) { uri -> if (uri != null) vm.attachUri(uri) }
+
+                val ggufImportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri -> if (uri != null) vm.importLocalModelFromSaf(uri) }
 
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -153,11 +163,23 @@ class MainActivity : ComponentActivity() {
                         ) {
                             when {
                                 showWidgetStudio -> WidgetStudioScreen(vm = vm)
+                                showLocalModels -> LocalModelsScreen(
+                                    vm = vm,
+                                    onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) },
+                                    onBack = { showLocalModels = false }
+                                )
+                                showKotoWorkspace -> KotoWorkspaceScreen(
+                                    vm = vm,
+                                    onPickWorkspaceFolder = { safTreeLauncher.launch(null) },
+                                    onBack = { showKotoWorkspace = false }
+                                )
                                 selectedTab == 0 -> HomeCompanionScreen(
                                     vm = vm,
                                     onOpenChat = { selectedTab = 1 },
                                     onOpenTools = { selectedTab = 2 },
-                                    onOpenWidgets = { showWidgetStudio = true }
+                                    onOpenWidgets = { showWidgetStudio = true },
+                                    onOpenModels = { showLocalModels = true },
+                                    onOpenWorkspace = { showKotoWorkspace = true }
                                 )
                                 selectedTab == 1 -> ChatScreen(
                                     vm = vm,
@@ -201,6 +223,8 @@ class MainActivity : ComponentActivity() {
                                 selectedIndex = selectedTab,
                                 onSelect = {
                                     showWidgetStudio = false
+                                    showLocalModels = false
+                                    showKotoWorkspace = false
                                     if (it != 3) editingProvider = null
                                     selectedTab = it
                                 },

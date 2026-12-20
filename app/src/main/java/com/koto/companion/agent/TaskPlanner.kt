@@ -31,6 +31,11 @@ class TaskPlanner(
         val localSteps = planLocally(goal)
         if (localSteps.isNotEmpty()) return localSteps
 
+        val localSettings = settingsStore.localAiSettingsFlow.first()
+        if (localSettings.routerMode == com.koto.companion.data.localai.RouterMode.OFFLINE || !localSettings.allowCloudFallback) {
+            return emptyList()
+        }
+
         val provider = settingsStore.activeProviderFlow.first()
         val apiKey = vault.getApiKey(provider)
         if (apiKey.isBlank()) {
@@ -190,6 +195,20 @@ class TaskPlanner(
                 put("inMinutes", mins.coerceIn(1, 10080))
             }.toString()
             add("schedule_task", "Запланировать задачу на $mins мин.", args)
+        }
+
+        if (lower.contains("проиндексируй проект") || lower.contains("индекс проекта")) {
+            add("workspace_index", "Проиндексировать проект для RAG", "{}")
+        } else if (lower.contains("дерево проекта") || lower.contains("структура проекта")) {
+            add("workspace_tree", "Показать структуру проекта", """{"maxDepth":4}""")
+        } else if (lower.contains("найди в проекте") || lower.contains("поиск в проекте")) {
+            val q = goal.replace(Regex("(?i)(найди в проекте|поиск в проекте)"), "").trim()
+            val args = buildJsonObject { put("query", q) }.toString()
+            add("workspace_search", "Поиск «$q» по проекту", args)
+        } else if (lower.contains("экспортируй zip") || lower.contains("собери zip") || lower.contains("архив проекта")) {
+            add("workspace_export_zip", "Создать ZIP-архив проекта", """{"name":"koto-project"}""")
+        } else if (lower.contains("статус модели") || lower.contains("статус llama") || lower.contains("локальная модель")) {
+            add("local_model_status", "Проверить статус локального движка", "{}")
         }
 
         return steps

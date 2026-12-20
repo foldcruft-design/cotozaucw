@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      enable_vulkan:
+        description: 'Build experimental Vulkan backend for Adreno GPUs'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,7 +35,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK, NDK & CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
@@ -42,7 +48,25 @@ jobs:
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
-          "$SDKMANAGER" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="${SDK_ROOT}" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+      - name: Cache llama.cpp (b4900)
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/cpp/llama.cpp
+          key: llama-cpp-b4900
+
+      - name: Fetch llama.cpp (b4900)
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: |
+          rm -rf app/src/main/cpp/llama.cpp
+          git clone --depth 1 --branch b4900 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
 
       - name: Cache & setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -75,25 +99,15 @@ jobs:
           fi
           tail -n 20 /tmp/gradle-test.log
 
-      - name: Print failed unit test details
-        if: failure()
-        run: |
-          if [ -f /tmp/gradle-test.log ]; then
-            echo "=== Gradle Error Summary ==="
-            grep -nE '^e:|Execution failed|FAILURE:|What went wrong|Caused by:|FAILED' /tmp/gradle-test.log | head -n 80 || true
-          fi
-          if [ -d app/build/test-results/testDebugUnitTest ]; then
-            echo "=== Failed Test Cases ==="
-            grep -rnE '<testcase|<failure|failure message' app/build/test-results/testDebugUnitTest/*.xml || true
-          fi
-
       - name: Run Android Lint
         run: ./gradlew lintDebug --stacktrace
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Assemble Debug APK (ARM64 + libkoto_llama.so)
+        env:
+          ENABLE_VULKAN: ${{ github.event.inputs.enable_vulkan == 'true' && 'true' || 'false' }}
+        run: ./gradlew assembleDebug -PKOTO_ENABLE_VULKAN="${ENABLE_VULKAN}" --stacktrace
 
-      - name: Verify Debug APK integrity & signature
+      - name: Verify Debug APK integrity, native libs & signature
         run: |
           APK_PATH="$(ls app/build/outputs/apk/debug/*.apk | head -n 1)"
           if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
@@ -104,6 +118,8 @@ jobs:
           ls -lh "$APK_PATH"
           sha256sum "$APK_PATH"
           unzip -t "$APK_PATH" | tail -n 5
+          echo "Checking native ARM64 llama.cpp library:"
+          unzip -l "$APK_PATH" | grep 'lib/arm64-v8a/libkoto_llama.so'
           BUILD_TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
           "${BUILD_TOOLS}/zipalign" -c 4 "$APK_PATH"
           "${BUILD_TOOLS}/apksigner" verify --verbose "$APK_PATH"

@@ -1,18 +1,37 @@
 package com.koto.companion.ui.viewmodel
 
 import android.app.Application
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.koto.companion.KotoApplication
+import com.koto.companion.data.ai.ConversationHistoryBuilder
+import com.koto.companion.data.ai.HistoryMessage
 import com.koto.companion.data.ai.MessageKind
+import com.koto.companion.data.local.AgentCheckpointEntity
 import com.koto.companion.data.local.AgentRunEntity
 import com.koto.companion.data.local.ConversationEntity
 import com.koto.companion.data.local.HiddenFileEntity
+import com.koto.companion.data.local.LocalAiSettings
+import com.koto.companion.data.local.LocalModelEntity
 import com.koto.companion.data.local.MemoryEntryEntity
 import com.koto.companion.data.local.MessageEntity
 import com.koto.companion.data.local.NoteEntity
 import com.koto.companion.data.local.TaskEntity
+import com.koto.companion.data.local.WorkspaceIndexEntity
+import com.koto.companion.data.local.WorkspaceSnapshotEntity
+import com.koto.companion.data.localai.ActiveDownloadState
+import com.koto.companion.data.localai.DeviceHardwareSnapshot
+import com.koto.companion.data.localai.LocalModelSpec
+import com.koto.companion.data.localai.LocalRuntimeState
+import com.koto.companion.data.localai.RouterMode
+import com.koto.companion.data.localai.RoutingDecision
+import com.koto.companion.data.localai.SmartModelRouter
+import com.koto.companion.data.repository.SystemPromptComposer
 import com.koto.companion.domain.model.AgentExecutionSnapshot
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AiStreamEvent
@@ -39,6 +58,9 @@ import com.koto.companion.voice.KotoVoiceEngine
 import com.koto.companion.widgets.KotoWidgetManager
 import com.koto.companion.widgets.WidgetSpec
 import com.koto.companion.widgets.WidgetSpecParser
+import com.koto.companion.workspace.ProjectScaffoldKind
+import com.koto.companion.workspace.WorkspaceNode
+import com.koto.companion.workspace.WorkspaceSearchHit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +97,45 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, PrivacySettings())
     val safTreeUri = settingsStore.safTreeUriFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val deviceProfiler = kotoApp.deviceProfiler
+    val modelDownloadManager = kotoApp.modelDownloadManager
+    val localInferenceEngine = kotoApp.localInferenceEngine
+    val workspaceManager = kotoApp.workspaceManager
+    val checkpointManager = kotoApp.checkpointManager
+
+    val localAiSettings: StateFlow<LocalAiSettings> = settingsStore.localAiSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LocalAiSettings())
+    val localModels: StateFlow<List<LocalModelEntity>> = modelDownloadManager.observeModels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val activeDownloads: StateFlow<Map<String, ActiveDownloadState>> = modelDownloadManager.activeDownloads
+    val localRuntimeState: StateFlow<LocalRuntimeState> = localInferenceEngine.state
+    val recentCheckpoints: StateFlow<List<AgentCheckpointEntity>> = checkpointManager.observeRecent()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _deviceHardware = MutableStateFlow(deviceProfiler.snapshot())
+    val deviceHardware: StateFlow<DeviceHardwareSnapshot> = _deviceHardware.asStateFlow()
+
+    private val _workspaceTree = MutableStateFlow<List<WorkspaceNode>>(emptyList())
+    val workspaceTree: StateFlow<List<WorkspaceNode>> = _workspaceTree.asStateFlow()
+    private val _workspaceOpenPath = MutableStateFlow<String?>(null)
+    val workspaceOpenPath: StateFlow<String?> = _workspaceOpenPath.asStateFlow()
+    private val _workspaceOriginalText = MutableStateFlow("")
+    val workspaceOriginalText: StateFlow<String> = _workspaceOriginalText.asStateFlow()
+    private val _workspaceEditorText = MutableStateFlow("")
+    val workspaceEditorText: StateFlow<String> = _workspaceEditorText.asStateFlow()
+    private val _workspaceSearchHits = MutableStateFlow<List<WorkspaceSearchHit>>(emptyList())
+    val workspaceSearchHits: StateFlow<List<WorkspaceSearchHit>> = _workspaceSearchHits.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val workspaceSnapshots: StateFlow<List<WorkspaceSnapshotEntity>> = safTreeUri
+        .flatMapLatest { uri -> if (uri.isNullOrBlank()) flowOf(emptyList()) else workspaceManager.observeSnapshots(uri) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val workspaceIndexEntries: StateFlow<List<WorkspaceIndexEntity>> = safTreeUri
+        .flatMapLatest { uri -> if (uri.isNullOrBlank()) flowOf(emptyList()) else workspaceManager.observeIndex(uri) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val conversations: StateFlow<List<ConversationEntity>> = repo.observeConversations()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -148,7 +209,20 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { voiceSettings.collect { voiceEngine.applySettings(it) } }
         viewModelScope.launch {
             safTreeUri.collect { uri ->
-                if (!uri.isNullOrBlank()) _safFiles.value = safManager.listDirectory(uri)
+                if (!uri.isNullOrBlank()) {
+                    _safFiles.value = safManager.listDirectory(uri)
+                    _workspaceTree.value = workspaceManager.loadTree(uri)
+                } else {
+                    _workspaceTree.value = emptyList()
+                }
+            }
+        }
+        viewModelScope.launch {
+            localRuntimeState.collect { rt ->
+                when {
+                    rt.isLoading -> _mascotState.value = MascotState.CURIOUS
+                    rt.isGenerating -> _mascotState.value = MascotState.THINKING
+                }
             }
         }
         viewModelScope.launch {
@@ -169,6 +243,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             _launchableApps.value = calendarApps.getLaunchableApps()
             refreshCalendar()
             refreshProviderCatalog()
+            refreshHardwareSnapshot()
         }
     }
 
@@ -297,21 +372,89 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            // Smart Model Router decision — strictly honors OFFLINE cloud blocking!
+            val localCfg = settingsStore.localAiSettingsFlow.first()
+            val hw = deviceProfiler.snapshot(localCfg.performanceProfile)
+            _deviceHardware.value = hw
+            val candidates = localInferenceEngine.getCandidates()
+            val decision = SmartModelRouter.selectRoute(
+                prompt = text,
+                mode = localCfg.routerMode,
+                downloadedModels = candidates,
+                selectedManualModelId = localCfg.selectedLocalModelId.ifBlank { null },
+                safeRamBudgetMb = hw.safeModelBudgetMb,
+                allowCloudFallback = localCfg.allowCloudFallback,
+                hasCloudKey = vault.hasApiKey(provider),
+                isNetworkConnected = isNetworkOnline()
+            )
+
+            val streamFlow = when (decision) {
+                is RoutingDecision.UseLocal -> {
+                    val sysBase = SystemPromptComposer.compose(
+                        memory = if (privacySettings.value.includeMemoryInPrompts) kotoApp.database.memoryDao().getEnabledForAi() else emptyList(),
+                        notes = if (privacySettings.value.includeNotesInPrompts) kotoApp.database.noteDao().getAll() else emptyList(),
+                        tasks = if (privacySettings.value.includeTasksInPrompts) kotoApp.database.taskDao().getAll() else emptyList()
+                    )
+                    val rag = safTreeUri.value?.takeIf { it.isNotBlank() }?.let { uri ->
+                        workspaceManager.buildRagContext(uri, text, charBudget = 3200)
+                    }.orEmpty()
+                    val fullSystem = if (rag.isNotBlank()) "$sysBase\n\n$rag" else sysBase
+                    val rawHistory = kotoApp.database.messageDao().getForConversation(convId).map {
+                        HistoryMessage(
+                            id = it.id,
+                            role = it.role,
+                            content = it.content,
+                            timestamp = it.timestamp,
+                            messageKind = it.messageKind,
+                            isError = it.isError
+                        )
+                    }
+                    val reqMsgs = ConversationHistoryBuilder.buildRequestMessages(rawHistory, listOfNotNull(att))
+                    lastStreamMeta = Triple(convId, "Локальная модель", decision.displayName)
+                    localInferenceEngine.streamLocalChat(
+                        modelId = decision.modelId,
+                        systemInstruction = fullSystem,
+                        messages = reqMsgs,
+                        params = GenerationParams(temperature = 0.6f, maxTokens = 768, topP = 0.9f)
+                    )
+                }
+                is RoutingDecision.UseCloud -> {
+                    lastStreamMeta = Triple(convId, provider.displayName, model)
+                    repo.streamReply(
+                        provider = provider,
+                        conversationId = convId,
+                        attachments = listOfNotNull(att),
+                        privacy = privacySettings.value
+                    )
+                }
+                is RoutingDecision.Unavailable -> {
+                    _chatError.value = decision.reason
+                    repo.saveMessage(
+                        conversationId = convId,
+                        role = "assistant",
+                        content = decision.reason,
+                        providerName = "Роутер Koto",
+                        modelName = localCfg.routerMode.label,
+                        messageKind = MessageKind.ERROR,
+                        isError = true
+                    )
+                    setMascotState(MascotState.CONFUSED, 2000)
+                    return@launch
+                }
+            }
+
+            val streamProviderLabel = lastStreamMeta?.second ?: provider.displayName
+            val streamModelLabel = lastStreamMeta?.third ?: model
+
             // Standard streaming AI reply — NEVER insert an empty assistant row into Room before sending!
             _isStreaming.value = true
             streamingBuffer.clear()
             _streamingText.value = ""
-            lastStreamMeta = Triple(convId, provider.displayName, model)
             setMascotState(MascotState.THINKING)
 
             streamJob?.cancel()
             streamJob = viewModelScope.launch {
-                repo.streamReply(
-                    provider = provider,
-                    conversationId = convId,
-                    attachments = listOfNotNull(att),
-                    privacy = privacySettings.value
-                ).collect { event ->
+                streamFlow.collect { event ->
                     when (event) {
                         is AiStreamEvent.Delta -> {
                             if (event.text.isNotEmpty()) {
@@ -331,8 +474,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                                     conversationId = convId,
                                     role = "assistant",
                                     content = finalReply,
-                                    providerName = provider.displayName,
-                                    modelName = model,
+                                    providerName = streamProviderLabel,
+                                    modelName = streamModelLabel,
                                     messageKind = MessageKind.CHAT,
                                     isError = false
                                 )
@@ -341,7 +484,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                                     voiceEngine.speak(finalReply)
                                 }
                             } else {
-                                _chatError.value = "Провайдер вернул пустой ответ."
+                                _chatError.value = "Модель вернула пустой ответ."
                                 setMascotState(MascotState.CONFUSED, 2000)
                             }
                         }
@@ -359,8 +502,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                                     conversationId = convId,
                                     role = "assistant",
                                     content = partial,
-                                    providerName = provider.displayName,
-                                    modelName = model,
+                                    providerName = streamProviderLabel,
+                                    modelName = streamModelLabel,
                                     messageKind = MessageKind.CHAT,
                                     isError = false
                                 )
@@ -369,8 +512,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                                 conversationId = convId,
                                 role = "assistant",
                                 content = event.message,
-                                providerName = provider.displayName,
-                                modelName = model,
+                                providerName = streamProviderLabel,
+                                modelName = streamModelLabel,
                                 messageKind = MessageKind.ERROR,
                                 isError = true
                             )
@@ -396,6 +539,7 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopStreaming() {
         streamJob?.cancel()
+        localInferenceEngine.stopGeneration()
         agentEngine.stopCurrentTask()
         val partial = streamingBuffer.toString().trim()
         val meta = lastStreamMeta
@@ -774,6 +918,271 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 }
             )
         }
+    }
+
+    // ---- Local AI (llama.cpp) & Smart Model Router ----
+
+    fun refreshHardwareSnapshot() {
+        _deviceHardware.value = deviceProfiler.snapshot(localAiSettings.value.performanceProfile)
+    }
+
+    fun updateLocalAiSettings(settings: LocalAiSettings) {
+        viewModelScope.launch {
+            settingsStore.saveLocalAiSettings(settings)
+            _deviceHardware.value = deviceProfiler.snapshot(settings.performanceProfile)
+        }
+    }
+
+    fun downloadLocalModel(spec: LocalModelSpec) {
+        modelDownloadManager.startOrResume(spec) { err -> _chatError.value = err }
+        _statusBanner.value = "Загрузка ${spec.displayName}…"
+    }
+
+    fun pauseLocalModelDownload(modelId: String) {
+        modelDownloadManager.pause(modelId)
+    }
+
+    fun verifyLocalModel(modelId: String) {
+        viewModelScope.launch {
+            modelDownloadManager.verifyIntegrity(modelId).fold(
+                onSuccess = { _statusBanner.value = it },
+                onFailure = { _chatError.value = it.message ?: "Ошибка проверки GGUF" }
+            )
+        }
+    }
+
+    fun deleteLocalModel(modelId: String) {
+        viewModelScope.launch {
+            if (localRuntimeState.value.loadedModelId == modelId) {
+                localInferenceEngine.unloadModel("Модель удалена")
+            }
+            modelDownloadManager.deleteModel(modelId)
+            _statusBanner.value = "Файл модели удалён"
+        }
+    }
+
+    fun importLocalModelFromSaf(uri: Uri) {
+        viewModelScope.launch {
+            _statusBanner.value = "Импортирую .gguf…"
+            modelDownloadManager.importFromSaf(uri).fold(
+                onSuccess = {
+                    val cur = localAiSettings.value
+                    settingsStore.saveLocalAiSettings(cur.copy(selectedLocalModelId = it.id))
+                    _statusBanner.value = "Импортирована: ${it.displayName}"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось импортировать GGUF" }
+            )
+        }
+    }
+
+    fun loadLocalModel(modelId: String) {
+        viewModelScope.launch {
+            val cur = localAiSettings.value
+            settingsStore.saveLocalAiSettings(cur.copy(selectedLocalModelId = modelId))
+            localInferenceEngine.loadModel(modelId).fold(
+                onSuccess = { res ->
+                    _statusBanner.value = "Модель готова · ${res.loadMs} мс · ctx ${res.nCtx}"
+                    setMascotState(MascotState.JOY, 1500)
+                },
+                onFailure = {
+                    _chatError.value = it.message ?: "Не удалось загрузить модель"
+                    setMascotState(MascotState.SAD, 1800)
+                }
+            )
+        }
+    }
+
+    fun unloadLocalModel() {
+        localInferenceEngine.unloadModel("Модель выгружена из RAM")
+        refreshHardwareSnapshot()
+        _statusBanner.value = "RAM освобождена"
+    }
+
+    fun stopLocalGeneration() {
+        localInferenceEngine.stopGeneration()
+    }
+
+    fun benchmarkLocalModel(modelId: String) {
+        viewModelScope.launch {
+            localInferenceEngine.runBenchmark(modelId).fold(
+                onSuccess = { b ->
+                    _statusBanner.value = String.format(
+                        java.util.Locale.US,
+                        "Benchmark: %.1f tok/s · prefill %.1f · %d мс",
+                        b.decodeTokPerSec, b.prefillTokPerSec, b.loadMs
+                    )
+                    refreshHardwareSnapshot()
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка benchmark" }
+            )
+        }
+    }
+
+    fun resumeLatestAgentCheckpoint() {
+        val hasResumable = recentCheckpoints.value.any { it.status in listOf("RUNNING", "PAUSED", "FAILED") }
+        if (!hasResumable) {
+            _statusBanner.value = "Нет незавершённых задач для продолжения"
+            return
+        }
+        agentEngine.resumeLatestCheckpoint()
+        _statusBanner.value = "Возобновляю выполнение агента…"
+    }
+
+    // ---- Koto Workspace Mobile IDE (SAF-confined) ----
+
+    fun refreshWorkspaceTree() {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch { _workspaceTree.value = workspaceManager.loadTree(uri) }
+    }
+
+    fun openWorkspaceFile(relativePath: String) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.readFile(uri, relativePath).fold(
+                onSuccess = { content ->
+                    _workspaceOpenPath.value = relativePath
+                    _workspaceOriginalText.value = content
+                    _workspaceEditorText.value = content
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось открыть файл" }
+            )
+        }
+    }
+
+    fun updateWorkspaceEditorText(text: String) {
+        _workspaceEditorText.value = text
+    }
+
+    fun createWorkspaceFile(relativePath: String) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.writeFile(uri, relativePath, "", note = "Создание файла").fold(
+                onSuccess = { safe ->
+                    _workspaceOpenPath.value = safe
+                    _workspaceOriginalText.value = ""
+                    _workspaceEditorText.value = ""
+                    _workspaceTree.value = workspaceManager.loadTree(uri)
+                    _statusBanner.value = "Создан файл $safe"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось создать файл" }
+            )
+        }
+    }
+
+    fun saveWorkspaceFile() {
+        val uri = safTreeUri.value ?: return
+        val path = _workspaceOpenPath.value ?: return
+        val content = _workspaceEditorText.value
+        viewModelScope.launch {
+            workspaceManager.writeFile(uri, path, content, note = "Сохранение в редакторе").fold(
+                onSuccess = {
+                    _workspaceOriginalText.value = content
+                    _workspaceTree.value = workspaceManager.loadTree(uri)
+                    _statusBanner.value = "Сохранено (копия в истории версий)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка сохранения" }
+            )
+        }
+    }
+
+    fun deleteWorkspaceFile(relativePath: String) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.deleteFile(uri, relativePath).fold(
+                onSuccess = {
+                    if (_workspaceOpenPath.value == relativePath) {
+                        _workspaceOpenPath.value = null
+                        _workspaceOriginalText.value = ""
+                        _workspaceEditorText.value = ""
+                    }
+                    _workspaceTree.value = workspaceManager.loadTree(uri)
+                    _statusBanner.value = "Файл удалён (резервная копия сохранена)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка удаления" }
+            )
+        }
+    }
+
+    fun restoreWorkspaceSnapshot(snapshotId: Long) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.restoreSnapshot(uri, snapshotId).fold(
+                onSuccess = { restoredPath ->
+                    openWorkspaceFile(restoredPath)
+                    _statusBanner.value = "Восстановлен $restoredPath"
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка восстановления" }
+            )
+        }
+    }
+
+    fun searchWorkspace(query: String) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            _workspaceSearchHits.value = workspaceManager.searchInProject(uri, query)
+        }
+    }
+
+    fun indexWorkspaceProject() {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.indexProject(uri).fold(
+                onSuccess = { count -> _statusBanner.value = "Проиндексировано файлов: $count" },
+                onFailure = { _chatError.value = it.message ?: "Ошибка индексации" }
+            )
+        }
+    }
+
+    fun scaffoldWorkspaceProject(kind: ProjectScaffoldKind, appName: String) {
+        val uri = safTreeUri.value ?: return
+        viewModelScope.launch {
+            workspaceManager.scaffoldProject(uri, kind, appName).fold(
+                onSuccess = { count ->
+                    _workspaceTree.value = workspaceManager.loadTree(uri)
+                    _statusBanner.value = "Создан шаблон ${kind.label} ($count файл.)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка создания шаблона" }
+            )
+        }
+    }
+
+    fun exportWorkspaceZip() {
+        val uri = safTreeUri.value ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            workspaceManager.exportProjectZip(uri, "koto-workspace").fold(
+                onSuccess = { file ->
+                    runCatching {
+                        val contentUri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, contentUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        val chooser = Intent.createChooser(shareIntent, "Экспорт проекта ZIP").apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        app.startActivity(chooser)
+                    }.onFailure {
+                        _statusBanner.value = "ZIP создан: ${file.name}"
+                    }
+                },
+                onFailure = { _chatError.value = it.message ?: "Ошибка экспорта ZIP" }
+            )
+        }
+    }
+
+    fun runWorkspaceAgentGoal(goal: String) {
+        val path = _workspaceOpenPath.value
+        val contextual = if (!path.isNullOrBlank()) "$goal (активный файл: $path)" else goal
+        agentEngine.runGoal(contextual)
+    }
+
+    private fun isNetworkOnline(): Boolean {
+        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     override fun onCleared() {

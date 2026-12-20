@@ -30,7 +30,9 @@ enum class WidgetTemplate(val label: String, val shortHint: String) {
     PROGRESS("Прогресс", "Шкала и кольцо выполнения"),
     CALENDAR("Календарь", "Недельная лента и события"),
     HABITS("Привычки", "Трекер серий и выполнений"),
-    WEATHER("Погода", "Температура и прогноз на день")
+    WEATHER("Погода", "Температура и прогноз на день"),
+    LOCAL_MODEL("Локальный ИИ", "Статус модели, RAM, температура и tok/s"),
+    AGENT_STATUS("Монитор агента", "Прогресс выполнения активной задачи")
 }
 
 @Serializable
@@ -349,9 +351,9 @@ object WidgetSpecParser {
     }
 
     fun defaultTintForTemplate(template: WidgetTemplate): WidgetTint = when (template) {
-        WidgetTemplate.CHECKLIST, WidgetTemplate.REMINDER -> WidgetTint.GRAPHITE
+        WidgetTemplate.CHECKLIST, WidgetTemplate.REMINDER, WidgetTemplate.LOCAL_MODEL -> WidgetTint.GRAPHITE
         WidgetTemplate.CALENDAR, WidgetTemplate.NOTE -> WidgetTint.MILKY_WHITE
-        WidgetTemplate.COUNTDOWN, WidgetTemplate.TIMER -> WidgetTint.SLATE_MIST
+        WidgetTemplate.COUNTDOWN, WidgetTemplate.TIMER, WidgetTemplate.AGENT_STATUS -> WidgetTint.SLATE_MIST
         WidgetTemplate.HABITS, WidgetTemplate.PROGRESS -> WidgetTint.OLIVE_MIST
         WidgetTemplate.SCHEDULE, WidgetTemplate.WEATHER -> WidgetTint.FROST_SILVER
     }
@@ -364,6 +366,8 @@ object WidgetSpecParser {
         val raw = prompt.trim()
         val lower = raw.lowercase()
         val template = when {
+            listOf("локальн", "llama", "gguf", "tok/s", "нейросеть на телефон").any { lower.contains(it) } -> WidgetTemplate.LOCAL_MODEL
+            listOf("агент", "поручени", "монитор задач", "agent status").any { lower.contains(it) } -> WidgetTemplate.AGENT_STATUS
             listOf("погод", "weather", "температ").any { lower.contains(it) } -> WidgetTemplate.WEATHER
             listOf("привыч", "habit", "трекер").any { lower.contains(it) } -> WidgetTemplate.HABITS
             listOf("расписан", "урок", "пар", "schedule", "lesson").any { lower.contains(it) } -> WidgetTemplate.SCHEDULE
@@ -382,6 +386,15 @@ object WidgetSpecParser {
                     listOf("Утренний план", "Завершить основной шаг", "Проверить заметки")
                 }.mapIndexed { idx, s -> WidgetItem("i_${idx + 1}", s) }
             }
+            WidgetTemplate.LOCAL_MODEL -> listOf(
+                WidgetItem("lm_1", "Движок", timeLabel = "llama.cpp"),
+                WidgetItem("lm_2", "Бэкенд", timeLabel = "NEON"),
+                WidgetItem("lm_3", "Квантование", timeLabel = "Q4_K_M")
+            )
+            WidgetTemplate.AGENT_STATUS -> listOf(
+                WidgetItem("ag_1", "Планировщик", timeLabel = "Готов"),
+                WidgetItem("ag_2", "Workspace", timeLabel = "SAF")
+            )
             WidgetTemplate.SCHEDULE -> {
                 extractListItems(raw).ifEmpty {
                     listOf("Математика", "Физика", "Английский язык", "Проектная работа")
@@ -416,6 +429,8 @@ object WidgetSpecParser {
         return WidgetSpec(
             title = cleanTitle.replaceFirstChar { it.uppercase() },
             subtitle = when (template) {
+                WidgetTemplate.LOCAL_MODEL -> "Офлайн ARM64 · статус RAM"
+                WidgetTemplate.AGENT_STATUS -> "Ожидание поручений"
                 WidgetTemplate.COUNTDOWN -> "$days дн. осталось"
                 WidgetTemplate.TIMER -> "$mins мин."
                 WidgetTemplate.WEATHER -> "Нажмите для обновления"

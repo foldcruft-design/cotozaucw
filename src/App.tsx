@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Cpu,
   Download,
   ExternalLink,
   FolderGit2,
@@ -33,13 +34,14 @@ import {
 import { KotoMascotStage } from './components/KotoMascotStage';
 import { AndroidProjectExplorer } from './components/AndroidProjectExplorer';
 import { WidgetStudio } from './components/WidgetStudio';
+import { LocalAiWorkspaceOverview } from './components/LocalAiWorkspaceOverview';
 import {
   DesktopPetOverlay,
   type AgentStepPreview,
 } from './components/DesktopPetOverlay';
 import { AI_PROVIDERS, MASCOT_STATES, type MascotStateId } from './data/kotoConfig';
 
-type TabId = 'home' | 'chat' | 'providers' | 'workspace' | 'project';
+type TabId = 'home' | 'chat' | 'providers' | 'workspace' | 'local' | 'project';
 
 interface NoteItem {
   id: string;
@@ -672,6 +674,7 @@ export default function App() {
     { id: 'chat', label: 'Чат', icon: <MessageCircle className="w-4 h-4" /> },
     { id: 'providers', label: 'Провайдеры', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'workspace', label: 'Дела', icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'local', label: 'ИИ / IDE', icon: <Cpu className="w-4 h-4" /> },
     { id: 'project', label: 'Проект', icon: <FolderGit2 className="w-4 h-4" /> },
   ];
 
@@ -1458,13 +1461,16 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 5: ANDROID PROJECT EXPLORER */}
+        {/* TAB 5: LOCAL AI & WORKSPACE IDE */}
+        {activeTab === 'local' && <LocalAiWorkspaceOverview />}
+
+        {/* TAB 6: ANDROID PROJECT EXPLORER */}
         {activeTab === 'project' && <AndroidProjectExplorer />}
       </main>
 
       {/* Mobile Floating Bottom Dock */}
       <nav
-        className="md:hidden fixed bottom-3 left-3 right-3 z-30 glass-dock rounded-2xl grid grid-cols-5 p-1"
+        className="md:hidden fixed bottom-3 left-3 right-3 z-30 glass-dock rounded-2xl grid grid-cols-6 p-1"
         aria-label="Основная навигация"
       >
         {navItems.map((item) => {

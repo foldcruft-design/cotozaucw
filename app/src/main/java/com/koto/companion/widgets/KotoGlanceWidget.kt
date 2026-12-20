@@ -241,6 +241,8 @@ private fun KotoGlassWidgetBody(context: Context, spec: WidgetSpec, systemDark: 
                     WidgetTemplate.PROGRESS -> ProgressContent(spec, palette)
                     WidgetTemplate.WEATHER -> WeatherContent(spec, palette)
                     WidgetTemplate.NOTE -> NoteContent(spec, palette)
+                    WidgetTemplate.LOCAL_MODEL -> LocalModelStatusContent(context, palette)
+                    WidgetTemplate.AGENT_STATUS -> AgentStatusContent(context, spec, palette)
                 }
             }
         }
@@ -638,6 +640,97 @@ private fun NoteContent(spec: WidgetSpec, palette: KotoGlassPalette) {
             fontSize = 12.sp
         )
     )
+}
+
+@Composable
+private fun LocalModelStatusContent(context: Context, palette: KotoGlassPalette) {
+    val app = context.applicationContext as? com.koto.companion.KotoApplication
+    val rt = app?.localInferenceEngine?.state?.value
+    val hw = runCatching { app?.deviceProfiler?.snapshot() }.getOrNull()
+    val modelLine = rt?.loadedModelName?.ifBlank { "Не загружена" } ?: "Офлайн"
+    val metricLine = when {
+        rt != null && rt.lastDecodeTokPerSec > 0.1 ->
+            String.format(Locale.US, "%.1f tok/s · ctx %d", rt.lastDecodeTokPerSec, rt.activeCtx)
+        hw != null -> "Свободно ${hw.availableRamMb} МБ RAM"
+        else -> "ARM64 NEON"
+    }
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        Text(
+            text = modelLine,
+            maxLines = 1,
+            style = TextStyle(
+                color = ColorProvider(Color(palette.primaryTextArgb.toInt())),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        )
+        Spacer(modifier = GlanceModifier.height(4.dp))
+        Text(
+            text = metricLine,
+            maxLines = 1,
+            style = TextStyle(
+                color = ColorProvider(Color(palette.secondaryTextArgb.toInt())),
+                fontSize = 11.sp
+            )
+        )
+        if (hw != null) {
+            Spacer(modifier = GlanceModifier.height(2.dp))
+            Text(
+                text = String.format(Locale.US, "%.1f °C · %s", hw.batteryTempC, hw.thermalLevel.label),
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(Color(palette.secondaryTextArgb.toInt())),
+                    fontSize = 10.sp
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgentStatusContent(context: Context, spec: WidgetSpec, palette: KotoGlassPalette) {
+    val app = context.applicationContext as? com.koto.companion.KotoApplication
+    val snap = app?.agentEngine?.snapshot?.value
+    val pct = if (snap != null && snap.isRunning) (snap.progress * 100f).toInt().coerceIn(0, 100)
+    else (spec.completionRatio() * 100f).toInt()
+    val status = snap?.statusLabel?.ifBlank { "Ожидание поручений" } ?: spec.subtitle.ifBlank { "Ожидание поручений" }
+    val filledBars = (pct / 10).coerceIn(0, 10)
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        Text(
+            text = status,
+            maxLines = 2,
+            style = TextStyle(
+                color = ColorProvider(Color(palette.primaryTextArgb.toInt())),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        )
+        Spacer(modifier = GlanceModifier.height(8.dp))
+        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            for (i in 0 until 10) {
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .height(8.dp)
+                        .cornerRadius(3.dp)
+                        .background(
+                            ColorProvider(
+                                Color(if (i < filledBars) palette.accentArgb.toInt() else palette.progressTrackArgb.toInt())
+                            )
+                        )
+                ) {}
+                if (i < 9) Spacer(modifier = GlanceModifier.width(3.dp))
+            }
+        }
+        Spacer(modifier = GlanceModifier.height(4.dp))
+        Text(
+            text = if (snap != null && snap.steps.isNotEmpty()) "${snap.steps.count { it.status == com.koto.companion.domain.model.AgentStepStatus.VERIFIED }}/${snap.steps.size} шагов" else "$pct%",
+            style = TextStyle(
+                color = ColorProvider(Color(palette.secondaryTextArgb.toInt())),
+                fontSize = 10.sp
+            )
+        )
+    }
 }
 
 @Composable

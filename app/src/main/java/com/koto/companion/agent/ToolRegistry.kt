@@ -174,6 +174,55 @@ object ToolRegistry {
             parametersSchema = """{"title":"string","inMinutes":"int","category":"string?"}""",
             riskLevel = ToolRiskLevel.SAFE,
             reversible = true
+        ),
+        ToolDefinition(
+            name = "workspace_tree",
+            description = "Показывает дерево файлов открытого проекта в Koto Workspace (SAF).",
+            parametersSchema = """{"maxDepth":"int?"}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "workspace_read",
+            description = "Читает исходный файл внутри выбранного SAF-проекта.",
+            parametersSchema = """{"path":"string"}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "workspace_write",
+            description = "Создаёт или обновляет файл в SAF-проекте с сохранением версии для отката.",
+            parametersSchema = """{"path":"string","content":"string","note":"string?"}""",
+            riskLevel = ToolRiskLevel.CONFIRM_REQUIRED,
+            reversible = true
+        ),
+        ToolDefinition(
+            name = "workspace_search",
+            description = "Выполняет глобальный поиск строки по всем исходникам проекта.",
+            parametersSchema = """{"query":"string"}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "workspace_index",
+            description = "Индексирует структуру проекта, символы и карту зависимостей для RAG.",
+            parametersSchema = """{}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "workspace_scaffold",
+            description = "Создаёт шаблон проекта (ANDROID_COMPOSE, WEB_APP, PYTHON_TOOL) в SAF-папке.",
+            parametersSchema = """{"kind":"string","name":"string"}""",
+            riskLevel = ToolRiskLevel.CONFIRM_REQUIRED
+        ),
+        ToolDefinition(
+            name = "workspace_export_zip",
+            description = "Собирает ZIP-архив открытого проекта.",
+            parametersSchema = """{"name":"string?"}""",
+            riskLevel = ToolRiskLevel.SAFE
+        ),
+        ToolDefinition(
+            name = "local_model_status",
+            description = "Возвращает статус локального движка llama.cpp, RAM, температуры и скорости tok/s.",
+            parametersSchema = """{}""",
+            riskLevel = ToolRiskLevel.SAFE
         )
     )
 

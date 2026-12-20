@@ -51,7 +51,7 @@ class MascotRenderer(
     }
     private val progressFgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = 0xD87B8862.toInt()
+        color = 0xD87B8862L.toInt()
         strokeWidth = 6f
         strokeCap = Paint.Cap.ROUND
     }

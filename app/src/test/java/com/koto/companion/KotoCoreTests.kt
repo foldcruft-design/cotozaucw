@@ -458,4 +458,158 @@ class KotoCoreTests {
         }
         assertEquals(ToolRiskLevel.CONFIRM_REQUIRED, ToolRegistry.find("delete_widget")?.riskLevel)
     }
+
+    @Test
+    fun toolRegistry_includesLocalAiAndWorkspaceTools() {
+        val required = listOf(
+            "workspace_tree",
+            "workspace_read",
+            "workspace_write",
+            "workspace_search",
+            "workspace_index",
+            "workspace_scaffold",
+            "workspace_export_zip",
+            "local_model_status"
+        )
+        required.forEach { name ->
+            assertNotNull("Missing tool $name", ToolRegistry.find(name))
+        }
+    }
+
+    @Test
+    fun smartModelRouter_strictlyBlocksCloudInOfflineMode() {
+        val decision = com.koto.companion.data.localai.SmartModelRouter.selectRoute(
+            prompt = "Проанализируй архитектуру проекта",
+            mode = com.koto.companion.data.localai.RouterMode.OFFLINE,
+            downloadedModels = emptyList(),
+            selectedManualModelId = null,
+            safeRamBudgetMb = 10_000L,
+            allowCloudFallback = true,
+            hasCloudKey = true,
+            isNetworkConnected = true
+        )
+        assertTrue(decision is com.koto.companion.data.localai.RoutingDecision.Unavailable)
+    }
+
+    @Test
+    fun smartModelRouter_selectsCoderModelForCodingPrompts() {
+        val models = listOf(
+            com.koto.companion.data.localai.LocalModelCandidate(
+                id = "qwen3-1.7b", displayName = "Qwen3 1.7B",
+                purpose = com.koto.companion.data.localai.ModelPurpose.GENERAL,
+                estimatedRamMb = 1800L, fileSizeBytes = 1_100_000_000L, isDownloaded = true
+            ),
+            com.koto.companion.data.localai.LocalModelCandidate(
+                id = "qwen2.5-coder-7b", displayName = "Qwen2.5-Coder 7B",
+                purpose = com.koto.companion.data.localai.ModelPurpose.CODING,
+                estimatedRamMb = 5600L, fileSizeBytes = 4_700_000_000L, isDownloaded = true
+            )
+        )
+        val pick = com.koto.companion.data.localai.SmartModelRouter.selectRoute(
+            prompt = "Исправь ошибку компиляции Kotlin Gradle",
+            mode = com.koto.companion.data.localai.RouterMode.BALANCED,
+            downloadedModels = models,
+            selectedManualModelId = null,
+            safeRamBudgetMb = 10_000L,
+            allowCloudFallback = false,
+            hasCloudKey = false,
+            isNetworkConnected = false
+        )
+        assertTrue(pick is com.koto.companion.data.localai.RoutingDecision.UseLocal)
+        assertEquals("qwen2.5-coder-7b", (pick as com.koto.companion.data.localai.RoutingDecision.UseLocal).modelId)
+    }
+
+    @Test
+    fun deviceTuningMath_detectsOnePlusAce3AndPreservesHeadroom() {
+        assertTrue(com.koto.companion.data.localai.DeviceTuningMath.isOnePlusAce3("OnePlus", "PJE110", "SM8550"))
+        assertFalse(com.koto.companion.data.localai.DeviceTuningMath.isOnePlusAce3("Google", "Pixel 8", "Tensor G3"))
+
+        val budget = com.koto.companion.data.localai.DeviceTuningMath.computeSafeModelBudgetMb(
+            totalRamMb = 16_384L,
+            availableRamMb = 11_000L,
+            profile = com.koto.companion.data.localai.PerformanceProfile.BALANCED
+        )
+        // Must leave at least 4096 MB reserved on 16 GB devices
+        assertTrue(budget <= 16_384L - 4096L)
+
+        val tuning = com.koto.companion.data.localai.DeviceTuningMath.recommendTuning(
+            profile = com.koto.companion.data.localai.PerformanceProfile.BALANCED,
+            cpuCores = 8,
+            safeModelBudgetMb = budget,
+            modelEstimatedRamMb = 4500L,
+            thermalLevel = com.koto.companion.data.localai.ThermalLevel.NORMAL,
+            vulkanReady = false,
+            isOnePlusAce3 = true
+        )
+        assertEquals(5, tuning.nThreads)
+        assertEquals(0, tuning.gpuLayers)
+    }
+
+    @Test
+    fun localModelCatalog_usesOnlyHttpsAllowlistedHosts() {
+        assertTrue(com.koto.companion.data.localai.LocalModelCatalog.entries.size >= 8)
+        com.koto.companion.data.localai.LocalModelCatalog.entries.forEach { spec ->
+            assertTrue("Must be HTTPS: ${spec.downloadUrl}", spec.downloadUrl.startsWith("https://"))
+            val host = java.net.URI(spec.downloadUrl).host.orEmpty().lowercase()
+            assertTrue(
+                "Host not allowlisted: $host",
+                host in com.koto.companion.data.localai.LocalModelCatalog.allowedDownloadHosts
+            )
+        }
+    }
+
+    @Test
+    fun localChatTemplateFormatter_formatsChatMlAndRespectsBudget() {
+        val msgs = listOf(
+            PromptMessage(role = "user", text = "Привет, Кото"),
+            PromptMessage(role = "assistant", text = "Привет!"),
+            PromptMessage(role = "user", text = "Помоги с кодом")
+        )
+        val out = com.koto.companion.data.localai.LocalChatTemplateFormatter.format("chatml", "Ты Koto", msgs, maxPromptChars = 500)
+        assertTrue(out.contains("<|im_start|>system"))
+        assertTrue(out.contains("Помоги с кодом"))
+        assertTrue(out.endsWith("<|im_start|>assistant\n"))
+    }
+
+    @Test
+    fun workspaceDiffEngine_blocksPathTraversalAndComputesUnifiedDiff() {
+        assertTrue(com.koto.companion.workspace.WorkspaceDiffEngine.sanitizeRelativePath("../etc/passwd").isFailure)
+        assertTrue(com.koto.companion.workspace.WorkspaceDiffEngine.sanitizeRelativePath("/data/data/secret").isFailure)
+        assertTrue(com.koto.companion.workspace.WorkspaceDiffEngine.sanitizeRelativePath("C:\\Windows\\cmd.exe").isFailure)
+        assertEquals("src/Main.kt", com.koto.companion.workspace.WorkspaceDiffEngine.sanitizeRelativePath("src/./Main.kt").getOrNull())
+
+        val diff = com.koto.companion.workspace.WorkspaceDiffEngine.computeDiff("Main.kt", "val a = 1\nval b = 2", "val a = 1\nval b = 3")
+        val unified = com.koto.companion.workspace.WorkspaceDiffEngine.formatUnified(diff)
+        assertTrue(unified.contains("- val b = 2"))
+        assertTrue(unified.contains("+ val b = 3"))
+    }
+
+    @Test
+    fun projectAnalyzer_extractsSymbolsAndRanksRagContext() {
+        val kt = """
+            package demo
+            import kotlinx.coroutines.flow.Flow
+            class AuthManager {
+                fun signIn(user: String): Boolean = true
+            }
+        """.trimIndent()
+        val analyzed = com.koto.companion.workspace.ProjectAnalyzer.analyzeFile("src/AuthManager.kt", kt)
+        assertEquals("Kotlin", analyzed.language)
+        assertTrue(analyzed.symbols.any { it.contains("AuthManager") })
+        assertTrue(analyzed.imports.any { it.contains("kotlinx.coroutines") })
+
+        val rag = com.koto.companion.workspace.ProjectAnalyzer.retrieveRelevantContext(
+            query = "AuthManager signIn",
+            files = listOf(analyzed to kt),
+            charBudget = 1000
+        )
+        assertEquals(1, rag.size)
+        assertEquals("src/AuthManager.kt", rag[0].relativePath)
+    }
+
+    @Test
+    fun widgetSpecParser_supportsLocalModelAndAgentStatusTemplates() {
+        assertEquals(WidgetTemplate.LOCAL_MODEL, WidgetSpecParser.generateFromPrompt("Статус локальной модели GGUF").template)
+        assertEquals(WidgetTemplate.AGENT_STATUS, WidgetSpecParser.generateFromPrompt("Статус агента и прогресс задачи").template)
+    }
 }

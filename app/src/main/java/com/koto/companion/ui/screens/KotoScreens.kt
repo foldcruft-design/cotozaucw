@@ -116,7 +116,9 @@ fun HomeCompanionScreen(
     vm: KotoViewModel,
     onOpenChat: () -> Unit,
     onOpenTools: () -> Unit,
-    onOpenWidgets: () -> Unit
+    onOpenWidgets: () -> Unit,
+    onOpenModels: () -> Unit = {},
+    onOpenWorkspace: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val g = LocalKotoGlass.current
@@ -239,6 +241,26 @@ fun HomeCompanionScreen(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenWidgets
             )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                KotoSecondaryButton(
+                    text = "Модели",
+                    icon = Icons.Outlined.Layers,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenModels
+                )
+                KotoSecondaryButton(
+                    text = "Workspace",
+                    icon = Icons.Outlined.FolderOpen,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenWorkspace
+                )
+            }
         }
 
         item {
