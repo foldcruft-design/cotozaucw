@@ -32,6 +32,7 @@ import com.koto.companion.overlay.AnimationController
 import com.koto.companion.overlay.MovementController
 import com.koto.companion.overlay.ProactiveAssistant
 import com.koto.companion.overlay.ProactiveEventKind
+import com.koto.companion.ui.components.ModelBrandIconResolver.BrandKey
 import com.koto.companion.widgets.KotoGlassTokens
 import com.koto.companion.widgets.WidgetContrastMode
 import com.koto.companion.widgets.WidgetGlassStyle
@@ -956,20 +957,20 @@ class KotoCoreTests {
         for (provider in AiProviderType.entries) {
             val key = resolver.resolveKeyForProvider(provider)
             if (provider == AiProviderType.CUSTOM) {
-                assertEquals(resolver.BrandKey.CUSTOM_API, key)
+                assertEquals(BrandKey.CUSTOM_API, key)
             } else {
-                assertTrue("Provider $provider mapped to fallback $key", key != resolver.BrandKey.UNKNOWN_GGUF)
+                assertTrue("Provider $provider mapped to fallback $key", key != BrandKey.UNKNOWN_GGUF)
             }
         }
-        assertEquals(resolver.BrandKey.QWEN, resolver.resolveKeyForLocalModel("Qwen3", "Alibaba", "Qwen3 1.7B"))
-        assertEquals(resolver.BrandKey.DEEPSEEK, resolver.resolveKeyForLocalModel("DeepSeek-R1", "DeepSeek", "DeepSeek R1 Distill"))
-        assertEquals(resolver.BrandKey.META, resolver.resolveKeyForLocalModel("Llama 3.2", "Meta", "Llama 3.2 3B"))
-        assertEquals(resolver.BrandKey.GEMMA, resolver.resolveKeyForLocalModel("Gemma 3", "Google", "Gemma 3 4B"))
-        assertEquals(resolver.BrandKey.MISTRAL, resolver.resolveKeyForLocalModel("Mistral", "Mistral AI", "Mistral 7B"))
-        assertEquals(resolver.BrandKey.PHI, resolver.resolveKeyForLocalModel("Phi-4", "Microsoft", "Phi-4 Mini"))
-        assertEquals(resolver.BrandKey.HUGGINGFACE, resolver.resolveKeyForLocalModel("SmolLM2", "HuggingFace", "SmolLM2 1.7B"))
-        assertEquals(resolver.BrandKey.USER_IMPORTED, resolver.resolveKeyForLocalModel("", "", "my-custom.gguf", isUserImported = true))
-        assertEquals(resolver.BrandKey.UNKNOWN_GGUF, resolver.resolveKeyForLocalModel("", "", "mystery.gguf", isUserImported = false))
+        assertEquals(BrandKey.QWEN, resolver.resolveKeyForLocalModel("Qwen3", "Alibaba", "Qwen3 1.7B"))
+        assertEquals(BrandKey.DEEPSEEK, resolver.resolveKeyForLocalModel("DeepSeek-R1", "DeepSeek", "DeepSeek R1 Distill"))
+        assertEquals(BrandKey.META, resolver.resolveKeyForLocalModel("Llama 3.2", "Meta", "Llama 3.2 3B"))
+        assertEquals(BrandKey.GEMMA, resolver.resolveKeyForLocalModel("Gemma 3", "Google", "Gemma 3 4B"))
+        assertEquals(BrandKey.MISTRAL, resolver.resolveKeyForLocalModel("Mistral", "Mistral AI", "Mistral 7B"))
+        assertEquals(BrandKey.PHI, resolver.resolveKeyForLocalModel("Phi-4", "Microsoft", "Phi-4 Mini"))
+        assertEquals(BrandKey.HUGGINGFACE, resolver.resolveKeyForLocalModel("SmolLM2", "HuggingFace", "SmolLM2 1.7B"))
+        assertEquals(BrandKey.USER_IMPORTED, resolver.resolveKeyForLocalModel("", "", "my-custom.gguf", isUserImported = true))
+        assertEquals(BrandKey.UNKNOWN_GGUF, resolver.resolveKeyForLocalModel("", "", "mystery.gguf", isUserImported = false))
     }
 
     @Test
