@@ -243,12 +243,27 @@ fun KotoTheme(
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val palette = when (mode) {
+    val normalizedGlass = glassSettings.normalized()
+    val basePalette = when (mode) {
         AppThemeMode.SYSTEM -> if (systemDark) DarkPalette else LightPalette
         AppThemeMode.LIGHT -> LightPalette
         AppThemeMode.DARK -> DarkPalette
         AppThemeMode.AMOLED -> AmoledPalette
     }
+    val palette = if (normalizedGlass.highContrast || normalizedGlass.reducedTransparency) {
+        basePalette.copy(
+            glassSurface = if (normalizedGlass.reducedTransparency) {
+                basePalette.glassSurface.copy(alpha = 0.94f)
+            } else basePalette.glassSurface.copy(alpha = (basePalette.glassSurface.alpha + 0.14f).coerceAtMost(0.95f)),
+            glassSurfaceStrong = if (normalizedGlass.reducedTransparency) {
+                basePalette.glassSurfaceStrong.copy(alpha = 0.98f)
+            } else basePalette.glassSurfaceStrong.copy(alpha = (basePalette.glassSurfaceStrong.alpha + 0.12f).coerceAtMost(0.98f)),
+            textSecondary = if (normalizedGlass.highContrast) basePalette.textPrimary.copy(alpha = 0.88f) else basePalette.textSecondary,
+            glassBorder = if (normalizedGlass.highContrast) basePalette.textPrimary.copy(alpha = 0.34f) else basePalette.glassBorder,
+            glassBorderStrong = if (normalizedGlass.highContrast) basePalette.textPrimary.copy(alpha = 0.50f) else basePalette.glassBorderStrong
+        )
+    } else basePalette
+
     val scheme = when (mode) {
         AppThemeMode.SYSTEM -> if (systemDark) DarkM3 else LightM3
         AppThemeMode.LIGHT -> LightM3
@@ -268,7 +283,7 @@ fun KotoTheme(
 
     CompositionLocalProvider(
         LocalKotoGlass provides palette,
-        LocalLiquidGlassSettings provides glassSettings.normalized()
+        LocalLiquidGlassSettings provides normalizedGlass
     ) {
         MaterialTheme(
             colorScheme = scheme,

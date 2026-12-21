@@ -997,5 +997,192 @@ class KotoCoreTests {
         assertEquals(0xFFF6F8FAL, darkPalette.accentArgb)
         assertEquals(0xFF14171CL, lightPalette.accentArgb)
     }
+
+    @Test
+    fun liquidGlassMorphEngine_computesSdfUnionCornerMorphAndDropletStretch() {
+        val engine = com.koto.companion.ui.glass.LiquidGlassMorphEngine
+        assertTrue(engine.sdRoundedBox(0f, 0f, 40f, 20f, 10f) < 0f)
+        assertEquals(0f, engine.sdRoundedBox(40f, 0f, 40f, 20f, 10f), 1e-3f)
+        assertTrue(engine.sdRoundedBox(55f, 0f, 40f, 20f, 10f) > 0f)
+
+        assertTrue(engine.sdCircle(0f, 0f, 16f) < 0f)
+        assertEquals(0f, engine.sdCircle(16f, 0f, 16f), 1e-3f)
+        assertEquals(4f, engine.sdCircle(20f, 0f, 16f), 1e-3f)
+
+        val d1 = -2f
+        val d2 = 2f
+        val hardMin = minOf(d1, d2)
+        val smooth = engine.smoothUnion(d1, d2, 8f)
+        assertTrue("smoothUnion should blend below hard min", smooth < hardMin)
+        assertEquals(hardMin, engine.smoothUnion(d1, d2, 0f), 1e-4f)
+
+        assertEquals(12f, engine.cornerRadiusMorph(24f, 12f, 0f), 1e-4f)
+        assertEquals(24f, engine.cornerRadiusMorph(24f, 12f, 1f), 1e-4f)
+        assertEquals(18f, engine.cornerRadiusMorph(24f, 12f, 0.5f), 1e-4f)
+
+        val stretchRest = engine.pillStretchFactor(0f)
+        val stretchMid = engine.pillStretchFactor(0.5f)
+        val stretchEnd = engine.pillStretchFactor(1f)
+        assertEquals(1f, stretchRest, 1e-4f)
+        assertTrue(stretchMid > 1.2f)
+        assertEquals(1f, stretchEnd, 1e-4f)
+        assertTrue(engine.pillSquashScaleY(stretchMid) in 0.82f..0.99f)
+        assertEquals(1f, engine.pillSquashScaleY(1f), 1e-4f)
+
+        assertEquals(0f, engine.edgeRefractionWeight(-30f, 14f), 1e-4f)
+        assertTrue(engine.edgeRefractionWeight(-0.5f, 14f) > 0.9f)
+        assertEquals(0f, engine.edgeRefractionWeight(2f, 14f), 1e-4f)
+    }
+
+    @Test
+    fun liquidGlassQualityResolver_handlesSdkThermalStreamingAndAccessibility() {
+        val resolver = com.koto.companion.ui.glass.LiquidGlassQualityResolver
+        val defaultCfg = LiquidGlassSettings()
+
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.ULTRA,
+            resolver.resolve(androidSdk = 35, settings = defaultCfg)
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.HIGH,
+            resolver.resolve(androidSdk = 35, settings = defaultCfg, isStreamingLocalLlm = true)
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.BALANCED,
+            resolver.resolve(
+                androidSdk = 35,
+                settings = defaultCfg,
+                thermalLevel = com.koto.companion.data.localai.ThermalLevel.WARM
+            )
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.ECO,
+            resolver.resolve(
+                androidSdk = 35,
+                settings = defaultCfg,
+                thermalLevel = com.koto.companion.data.localai.ThermalLevel.HOT
+            )
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.ECO,
+            resolver.resolve(androidSdk = 35, settings = defaultCfg.copy(batterySaverEffects = true))
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.ECO,
+            resolver.resolve(androidSdk = 35, settings = defaultCfg.copy(reducedTransparency = true))
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.BALANCED,
+            resolver.resolve(androidSdk = 31, settings = defaultCfg)
+        )
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassQuality.ECO,
+            resolver.resolve(androidSdk = 29, settings = defaultCfg)
+        )
+    }
+
+    @Test
+    fun liquidGlassMaterialsAndSettings_coverFivePresetsAndAccessibilityNormalization() {
+        val materials = com.koto.companion.ui.glass.LiquidGlassMaterial.entries
+        assertEquals(5, materials.size)
+        val opticalSignatures = materials.map { it.baseOpacity to it.refractionStrength }.toSet()
+        assertEquals(5, opticalSignatures.size)
+
+        val normalized = LiquidGlassSettings(
+            highContrast = true,
+            reducedTransparency = true,
+            reducedMotion = true,
+            qualityPreference = "invalid_tier"
+        ).normalized()
+        assertTrue(normalized.highContrast)
+        assertTrue(normalized.reducedTransparency)
+        assertTrue(normalized.reducedMotion)
+        assertEquals(LiquidGlassSettings.DEFAULT_QUALITY_PREF, normalized.qualityPreference)
+
+        val kept = LiquidGlassSettings(qualityPreference = "balanced").normalized()
+        assertEquals("BALANCED", kept.qualityPreference)
+    }
+
+    @Test
+    fun providerConnectionStatus_hasSixDistinctStates() {
+        val states = com.koto.companion.domain.model.ProviderConnectionStatus.entries
+        assertEquals(6, states.size)
+        assertEquals(6, states.map { it.label }.toSet().size)
+        assertFalse(com.koto.companion.domain.model.ProviderConnectionStatus.NOT_CONFIGURED.isReady)
+        assertFalse(com.koto.companion.domain.model.ProviderConnectionStatus.NOT_CONFIGURED.isError)
+        assertTrue(com.koto.companion.domain.model.ProviderConnectionStatus.CONFIGURED.isReady)
+        assertTrue(com.koto.companion.domain.model.ProviderConnectionStatus.VERIFIED.isReady)
+        assertTrue(com.koto.companion.domain.model.ProviderConnectionStatus.SELECTED.isReady)
+        assertTrue(com.koto.companion.domain.model.ProviderConnectionStatus.ACTIVE_NOW.isReady)
+        assertTrue(com.koto.companion.domain.model.ProviderConnectionStatus.ERROR.isError)
+        assertFalse(com.koto.companion.domain.model.ProviderConnectionStatus.ERROR.isReady)
+    }
+
+    @Test
+    fun visionAndToolsCapabilityHelper_checksConcreteModels() {
+        val helper = com.koto.companion.data.localai.VisionCapabilityHelper
+        val qwen3Small = com.koto.companion.data.localai.LocalModelSpec(
+            id = "qwen3-0.6b-q4_k_m",
+            displayName = "Qwen3 0.6B",
+            family = "Qwen3",
+            developer = "Alibaba",
+            paramCountLabel = "0.6B",
+            quantization = "Q4_K_M",
+            fileSizeBytes = 400_000_000L,
+            estimatedRamMb = 900L,
+            purpose = com.koto.companion.data.localai.ModelPurpose.FAST,
+            russianSupport = com.koto.companion.data.localai.RussianSupport.GOOD,
+            license = "Apache-2.0",
+            templateFamily = "chatml",
+            defaultCtx = 4096,
+            fileName = "qwen3-0.6b.gguf",
+            downloadUrl = "https://example.com/qwen3-0.6b.gguf",
+            shortNote = "Tiny test spec"
+        )
+        val qwenCoder = qwen3Small.copy(
+            id = "qwen2.5-coder-1.5b-q4_k_m",
+            displayName = "Qwen2.5-Coder 1.5B",
+            family = "Qwen2.5",
+            paramCountLabel = "1.5B",
+            estimatedRamMb = 1800L,
+            purpose = com.koto.companion.data.localai.ModelPurpose.CODING
+        )
+        assertFalse(helper.supportsToolsLocal(qwen3Small))
+        assertTrue(helper.supportsToolsLocal(qwenCoder))
+
+        assertTrue(helper.supportsToolsCloud(AiProviderType.OPENAI, "gpt-4o-mini"))
+        assertTrue(helper.supportsToolsCloud(AiProviderType.GEMINI, "gemini-2.5-flash"))
+        assertFalse(helper.supportsToolsCloud(AiProviderType.GEMINI, "gemini-embedding-001"))
+        assertFalse(helper.supportsToolsCloud(AiProviderType.CUSTOM, "my-random-model"))
+
+        assertFalse(helper.supportsVisionCloud(AiProviderType.GEMINI, "gemini-embedding-001"))
+        assertTrue(helper.supportsVisionCloud(AiProviderType.GEMINI, "gemini-2.5-flash"))
+        assertFalse(helper.supportsVisionCloud(AiProviderType.QWEN, "qwen-plus"))
+        assertTrue(helper.supportsVisionCloud(AiProviderType.QWEN, "qwen-vl-max"))
+    }
+
+    @Test
+    fun modelBrandIconResolver_separatesNativeColorFromMonoAssets() {
+        val resolver = com.koto.companion.ui.components.ModelBrandIconResolver
+        val colorKeys = listOf(
+            BrandKey.GEMINI, BrandKey.CLAUDE, BrandKey.QWEN, BrandKey.DEEPSEEK,
+            BrandKey.META, BrandKey.GEMMA, BrandKey.MISTRAL, BrandKey.PHI, BrandKey.HUGGINGFACE
+        )
+        val monoKeys = listOf(
+            BrandKey.OPENAI, BrandKey.ANTHROPIC, BrandKey.GROQ, BrandKey.OPENROUTER,
+            BrandKey.XAI, BrandKey.CUSTOM_API, BrandKey.USER_IMPORTED, BrandKey.UNKNOWN_GGUF
+        )
+        for (key in colorKeys) {
+            assertTrue("Expected native color asset for $key", resolver.hasNativeColorAsset(key))
+            assertTrue(resolver.colorDrawableResFor(key) != 0)
+            assertTrue(resolver.monoDrawableResFor(key) != 0)
+        }
+        for (key in monoKeys) {
+            assertFalse("Expected mono asset for $key", resolver.hasNativeColorAsset(key))
+            assertTrue(resolver.colorDrawableResFor(key) != 0)
+            assertTrue(resolver.monoDrawableResFor(key) != 0)
+        }
+    }
 }
+
 

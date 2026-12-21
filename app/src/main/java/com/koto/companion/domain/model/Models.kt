@@ -116,12 +116,27 @@ data class GenerationParams(
     val topP: Float = 0.95f
 )
 
+enum class ProviderConnectionStatus(val label: String, val isReady: Boolean = false, val isError: Boolean = false) {
+    NOT_CONFIGURED("Не настроен"),
+    CONFIGURED("Настроен", isReady = true),
+    VERIFIED("Соединение проверено", isReady = true),
+    SELECTED("Выбран", isReady = true),
+    ACTIVE_NOW("Используется сейчас", isReady = true),
+    ERROR("Ошибка подключения", isError = true)
+}
+
 data class ProviderSummary(
     val type: AiProviderType,
     val configured: Boolean,
     val model: String,
     val baseUrl: String,
-    val isActive: Boolean
+    val isActive: Boolean,
+    val connectionStatus: ProviderConnectionStatus = when {
+        isActive && configured -> ProviderConnectionStatus.ACTIVE_NOW
+        configured -> ProviderConnectionStatus.CONFIGURED
+        else -> ProviderConnectionStatus.NOT_CONFIGURED
+    },
+    val lastError: String? = null
 )
 
 sealed interface AiStreamEvent {
@@ -248,10 +263,10 @@ data class VoiceSettings(
 )
 
 enum class AppThemeMode(val label: String) {
-    SYSTEM("Авто"),
-    LIGHT("Светлая"),
-    DARK("Тёмная"),
-    AMOLED("AMOLED")
+    SYSTEM("Адаптивная"),
+    LIGHT("Light Crystal"),
+    DARK("Dark Liquid"),
+    AMOLED("Pure AMOLED")
 }
 
 @Serializable
@@ -260,12 +275,19 @@ data class LiquidGlassSettings(
     val glassOpacity: Float = DEFAULT_GLASS_OPACITY,
     val specularIntensity: Float = DEFAULT_SPECULAR_INTENSITY,
     val animationsEnabled: Boolean = true,
-    val batterySaverEffects: Boolean = false
+    val batterySaverEffects: Boolean = false,
+    val highContrast: Boolean = false,
+    val reducedTransparency: Boolean = false,
+    val reducedMotion: Boolean = false,
+    val qualityPreference: String = DEFAULT_QUALITY_PREF
 ) {
     fun normalized(): LiquidGlassSettings = copy(
         blurIntensity = blurIntensity.coerceIn(MIN_BLUR_INTENSITY, MAX_BLUR_INTENSITY),
         glassOpacity = glassOpacity.coerceIn(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY),
-        specularIntensity = specularIntensity.coerceIn(MIN_SPECULAR_INTENSITY, MAX_SPECULAR_INTENSITY)
+        specularIntensity = specularIntensity.coerceIn(MIN_SPECULAR_INTENSITY, MAX_SPECULAR_INTENSITY),
+        qualityPreference = qualityPreference.uppercase().takeIf {
+            it in VALID_QUALITY_PREFS
+        } ?: DEFAULT_QUALITY_PREF
     )
 
     companion object {
@@ -280,6 +302,9 @@ data class LiquidGlassSettings(
         const val MIN_SPECULAR_INTENSITY = 0.0f
         const val MAX_SPECULAR_INTENSITY = 1.0f
         const val DEFAULT_SPECULAR_INTENSITY = 0.78f
+
+        const val DEFAULT_QUALITY_PREF = "AUTO"
+        val VALID_QUALITY_PREFS = setOf("AUTO", "ULTRA", "HIGH", "BALANCED", "ECO")
     }
 }
 

@@ -1,8 +1,6 @@
 package com.koto.companion.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.koto.companion.ui.glass.KotoCalmCard
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import java.util.Locale
@@ -74,11 +73,11 @@ fun ModelCard(
 ) {
     val g = LocalKotoGlass.current
 
-    LiquidGlassSurface(
+    KotoCalmCard(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 22.dp,
-        strong = data.isHighlighted || data.statusIsActive,
-        padding = PaddingValues(KotoSpacing.lg),
+        cornerRadius = 18.dp,
+        highlighted = data.isHighlighted || data.statusIsActive,
+        padding = PaddingValues(horizontal = KotoSpacing.md + 2.dp, vertical = KotoSpacing.md),
         onClick = onClick
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -89,8 +88,8 @@ fun ModelCard(
                 ModelBrandGlassContainer(
                     brandKey = data.brandKey,
                     contentDescription = data.title,
-                    size = 46.dp,
-                    active = data.statusIsActive
+                    size = 40.dp,
+                    active = false
                 )
                 Spacer(Modifier.width(KotoSpacing.md))
                 Column(modifier = Modifier.weight(1f)) {
@@ -98,11 +97,11 @@ fun ModelCard(
                         text = data.title,
                         style = MaterialTheme.typography.titleMedium,
                         color = g.textPrimary,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (data.subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(1.dp))
                         Text(
                             text = data.subtitle,
                             style = MaterialTheme.typography.labelSmall,
@@ -115,25 +114,25 @@ fun ModelCard(
                 if (onToggleFavorite != null) {
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = if (data.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
                             contentDescription = "Избранное",
                             tint = if (data.isFavorite) g.textPrimary else g.textTertiary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
 
             if (data.description.isNotBlank()) {
-                Spacer(Modifier.height(KotoSpacing.sm))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = data.description,
                     style = MaterialTheme.typography.bodySmall,
                     color = g.textSecondary,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -156,23 +155,32 @@ fun ModelCard(
                     horizontalArrangement = Arrangement.spacedBy(KotoSpacing.xs + 2.dp)
                 ) {
                     if (!data.statusBadge.isNullOrBlank()) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     when {
                                         data.statusIsError -> g.dangerSoft
-                                        data.statusIsActive -> g.buttonPrimaryBg.copy(alpha = 0.14f)
+                                        data.statusIsActive -> g.buttonPrimaryBg.copy(alpha = 0.12f)
                                         else -> g.buttonSubtleBg
                                     }
                                 )
-                                .border(
-                                    0.7.dp,
-                                    if (data.statusIsError) g.danger.copy(alpha = 0.3f) else g.glassBorder,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = KotoSpacing.sm, vertical = 3.dp)
+                                .padding(horizontal = KotoSpacing.sm, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        when {
+                                            data.statusIsError -> g.danger
+                                            data.statusIsActive -> g.textPrimary
+                                            else -> g.textTertiary
+                                        }
+                                    )
+                            )
                             Text(
                                 text = data.statusBadge,
                                 style = MaterialTheme.typography.labelSmall,

@@ -1,17 +1,17 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 5953945,
-  "fileCount": 129,
-  "sha256": "22c4418733b6f9022d5f427cdb4016dd6b374e690a3f902e35b6b8622d8e1466",
+  "sizeBytes": 6067135,
+  "fileCount": 152,
+  "sha256": "83a5e9274f52161e5de1843d3edacf980c9773e69524180b6b2c25c373128647",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
   "gradlewMode": "0755",
   "archiveName": "koto-android-companion.zip",
   "downloadPath": "/downloads/koto-android-companion.zip",
-  "kotlinFileCount": 61,
+  "kotlinFileCount": 70,
   "cppFileCount": 1,
-  "brandIconDrawables": 17,
-  "designSystem": "Koto Liquid Glass (monochrome)",
-  "updatedAt": "2026-12-21T17:51:24Z"
+  "brandIconDrawables": 31,
+  "designSystem": "Koto Liquid Glass Optical Engine (AGSL SDF + RenderEffect)",
+  "updatedAt": "2026-12-21T18:25:38Z"
 }

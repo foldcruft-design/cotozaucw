@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.koto.companion.domain.model.PendingConfirmation
+import com.koto.companion.ui.glass.KotoCalmCard
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.theme.LocalLiquidGlassSettings
@@ -94,21 +95,20 @@ fun KotoBackdrop(content: @Composable () -> Unit) {
 @Composable
 fun KotoGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 24.dp,
+    cornerRadius: Dp = 20.dp,
     strong: Boolean = false,
     padding: PaddingValues = PaddingValues(KotoSpacing.lg),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    LiquidGlassSurface(
+    KotoCalmCard(
         modifier = modifier,
         cornerRadius = cornerRadius,
-        strong = strong,
+        highlighted = strong,
         padding = padding,
-        onClick = onClick
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
-    }
+        onClick = onClick,
+        content = content
+    )
 }
 
 @Composable

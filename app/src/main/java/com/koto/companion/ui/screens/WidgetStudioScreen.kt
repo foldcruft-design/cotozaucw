@@ -72,6 +72,7 @@ import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoPrimaryButton
 import com.koto.companion.ui.components.KotoSecondaryButton
 import com.koto.companion.ui.components.KotoSegmentedBar
+import com.koto.companion.ui.glass.LocalMeasuredDockHeightDp
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
@@ -109,7 +110,8 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),

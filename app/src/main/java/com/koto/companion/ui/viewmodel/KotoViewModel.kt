@@ -167,6 +167,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _providerCatalog = MutableStateFlow<List<ProviderSummary>>(emptyList())
     val providerCatalog: StateFlow<List<ProviderSummary>> = _providerCatalog.asStateFlow()
+    private val _verifiedProviders = MutableStateFlow<Set<AiProviderType>>(emptySet())
+    private val _providerErrors = MutableStateFlow<Map<AiProviderType, String>>(emptyMap())
 
     private val _mascotState = MutableStateFlow(MascotState.IDLE_BREATHING)
     val mascotState: StateFlow<MascotState> = _mascotState.asStateFlow()
@@ -267,13 +269,40 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshProviderCatalog() {
         viewModelScope.launch {
             val active = activeProvider.value
+            val verifiedSet = _verifiedProviders.value
+            val errors = _providerErrors.value
+            val localRt = localRuntimeState.value
+            val localActiveNow = localRt.loadedModelId != null && localAiSettings.value.routerMode != RouterMode.MANUAL
             val list = AiProviderType.entries.map { type ->
+                val baseUrl = settingsStore.observeProviderBaseUrl(type).first()
+                val model = settingsStore.observeProviderModel(type).first()
+                val hasKey = vault.hasApiKey(type)
+                val isVerified = verifiedSet.contains(type)
+                // CUSTOM API must NOT be treated as configured solely because a default Base URL exists.
+                val configured = if (type == AiProviderType.CUSTOM) {
+                    hasKey || isVerified
+                } else {
+                    hasKey
+                }
+                val isSelected = type == active
+                val err = errors[type]
+                val status = when {
+                    !err.isNullOrBlank() -> com.koto.companion.domain.model.ProviderConnectionStatus.ERROR
+                    isSelected && configured && !localActiveNow -> com.koto.companion.domain.model.ProviderConnectionStatus.ACTIVE_NOW
+                    isSelected && configured -> com.koto.companion.domain.model.ProviderConnectionStatus.SELECTED
+                    isVerified -> com.koto.companion.domain.model.ProviderConnectionStatus.VERIFIED
+                    configured -> com.koto.companion.domain.model.ProviderConnectionStatus.CONFIGURED
+                    isSelected -> com.koto.companion.domain.model.ProviderConnectionStatus.SELECTED
+                    else -> com.koto.companion.domain.model.ProviderConnectionStatus.NOT_CONFIGURED
+                }
                 ProviderSummary(
                     type = type,
-                    configured = vault.hasApiKey(type) || (type == AiProviderType.CUSTOM && settingsStore.observeProviderBaseUrl(type).first().isNotBlank()),
-                    model = settingsStore.observeProviderModel(type).first(),
-                    baseUrl = settingsStore.observeProviderBaseUrl(type).first(),
-                    isActive = type == active
+                    configured = configured,
+                    model = model,
+                    baseUrl = baseUrl,
+                    isActive = isSelected,
+                    connectionStatus = status,
+                    lastError = err
                 )
             }
             _providerCatalog.value = list
@@ -1154,6 +1183,9 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (apiKeyInput.isNotBlank()) vault.saveApiKey(provider, apiKeyInput)
             settingsStore.setProviderConfig(provider, baseUrl, model, params)
+            // Config changed: clear stale verification/error until re-tested
+            _verifiedProviders.value = _verifiedProviders.value - provider
+            _providerErrors.value = _providerErrors.value - provider
             refreshProviderCatalog()
             _statusBanner.value = "Настройки ${provider.displayName} сохранены"
         }
@@ -1165,9 +1197,17 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
             repo.aiClient.fetchAvailableModels(provider, key, baseUrl).fold(
                 onSuccess = {
                     _fetchedModels.value = it
+                    _verifiedProviders.value = _verifiedProviders.value + provider
+                    _providerErrors.value = _providerErrors.value - provider
+                    refreshProviderCatalog()
                     _statusBanner.value = "Загружено моделей: ${it.size}"
                 },
-                onFailure = { _chatError.value = it.message ?: "Ошибка загрузки моделей" }
+                onFailure = {
+                    val msg = it.message ?: "Ошибка загрузки моделей"
+                    _providerErrors.value = _providerErrors.value + (provider to msg)
+                    refreshProviderCatalog()
+                    _chatError.value = msg
+                }
             )
         }
     }
@@ -1177,11 +1217,18 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.aiClient.testConnection(provider, key, baseUrl, model).fold(
                 onSuccess = {
+                    _verifiedProviders.value = _verifiedProviders.value + provider
+                    _providerErrors.value = _providerErrors.value - provider
+                    refreshProviderCatalog()
                     _statusBanner.value = it
                     setMascotState(MascotState.JOY, 1500)
                 },
                 onFailure = {
-                    _chatError.value = it.message ?: "Не удалось подключиться"
+                    val msg = it.message ?: "Не удалось подключиться"
+                    _verifiedProviders.value = _verifiedProviders.value - provider
+                    _providerErrors.value = _providerErrors.value + (provider to msg)
+                    refreshProviderCatalog()
+                    _chatError.value = msg
                     setMascotState(MascotState.SAD, 1800)
                 }
             )

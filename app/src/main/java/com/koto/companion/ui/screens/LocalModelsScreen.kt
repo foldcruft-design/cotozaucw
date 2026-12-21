@@ -60,6 +60,7 @@ import com.koto.companion.data.localai.LocalModelSpec
 import com.koto.companion.data.localai.ModelPurpose
 import com.koto.companion.data.localai.PerformanceProfile
 import com.koto.companion.data.localai.RouterMode
+import com.koto.companion.data.localai.VisionCapabilityHelper
 import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.KotoExpandableSection
 import com.koto.companion.ui.components.KotoGlassCard
@@ -74,6 +75,7 @@ import com.koto.companion.ui.components.LiquidGlassTextField
 import com.koto.companion.ui.components.ModelBrandIconResolver
 import com.koto.companion.ui.components.ModelCard
 import com.koto.companion.ui.components.ModelCardData
+import com.koto.companion.ui.glass.LocalMeasuredDockHeightDp
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
@@ -100,20 +102,36 @@ fun LocalModelsScreen(
     LaunchedEffect(Unit) { vm.refreshHardwareSnapshot() }
 
     val storedById = remember(storedModels) { storedModels.associateBy { it.id } }
-    val userImported = remember(storedModels, searchQuery) {
+    val userImported = remember(storedModels, searchQuery, filterPurpose, sortMode, favoriteIds) {
         val q = searchQuery.trim().lowercase()
-        storedModels.filter { it.isUserImported }.filter {
+        val base = storedModels.filter { it.isUserImported }.filter { entity ->
+            when (filterPurpose) {
+                "FAV" -> favoriteIds.contains(entity.id)
+                "COMPACT" -> entity.ramEstimateMb <= 3200L
+                "CODING" -> entity.displayName.lowercase().contains("coder") || entity.displayName.lowercase().contains("code")
+                "REASONING" -> entity.displayName.lowercase().contains("r1") || entity.displayName.lowercase().contains("think") || entity.displayName.lowercase().contains("reason")
+                else -> true
+            }
+        }.filter {
             q.isEmpty() || it.displayName.lowercase().contains(q) || it.quantization.lowercase().contains(q)
+        }
+        when (sortMode) {
+            "SIZE" -> base.sortedBy { it.fileSizeBytes }
+            "SPEED" -> base.sortedByDescending { it.benchTokPerSec }
+            "FAV" -> base.sortedByDescending { if (favoriteIds.contains(it.id)) 1 else 0 }
+            else -> base.sortedBy { it.displayName }
         }
     }
     val filteredCatalog = remember(filterPurpose, searchQuery, sortMode, favoriteIds, storedById) {
         val q = searchQuery.trim().lowercase()
-        val base = when (filterPurpose) {
-            "FAV" -> LocalModelCatalog.entries.filter { favoriteIds.contains(it.id) }
-            "CODING" -> LocalModelCatalog.entries.filter { it.purpose == ModelPurpose.CODING }
-            "REASONING" -> LocalModelCatalog.entries.filter { it.purpose == ModelPurpose.REASONING }
-            "COMPACT" -> LocalModelCatalog.entries.filter { it.estimatedRamMb <= 3200L }
-            else -> LocalModelCatalog.entries
+        val base = LocalModelCatalog.entries.filter { spec ->
+            when (filterPurpose) {
+                "FAV" -> favoriteIds.contains(spec.id)
+                "CODING" -> spec.purpose == ModelPurpose.CODING
+                "REASONING" -> spec.purpose == ModelPurpose.REASONING
+                "COMPACT" -> spec.estimatedRamMb <= 3200L
+                else -> true
+            }
         }.filter { spec ->
             q.isEmpty() ||
                 spec.displayName.lowercase().contains(q) ||
@@ -130,7 +148,9 @@ fun LocalModelsScreen(
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val fallbackDockDp = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp
+    val dockBottom = maxOf(measuredDockDp.dp, fallbackDockDp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -648,8 +668,8 @@ private fun CatalogModelCard(
             fileSizeLabel = LocalModelCatalog.formatSize(spec.fileSizeBytes),
             ramEstimateLabel = "~${String.format(Locale.US, "%.1f", spec.estimatedRamMb / 1024f)} ГБ RAM",
             measuredTokPerSec = stored?.benchTokPerSec ?: 0.0,
-            supportsVision = spec.supportsVision,
-            supportsTools = spec.purpose == ModelPurpose.CODING || spec.purpose == ModelPurpose.GENERAL,
+            supportsVision = VisionCapabilityHelper.supportsVisionLocal(spec),
+            supportsTools = VisionCapabilityHelper.supportsToolsLocal(spec),
             statusBadge = when {
                 isLoaded -> "Активна"
                 isReady -> "Готова"

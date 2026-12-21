@@ -1,9 +1,7 @@
 package com.koto.companion.ui.components
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -58,15 +56,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +72,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.koto.companion.ui.glass.LiquidGlassContainer
+import com.koto.companion.ui.glass.LiquidGlassMaterial
+import com.koto.companion.ui.glass.LiquidGlassMorphEngine
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.theme.LocalLiquidGlassSettings
@@ -114,10 +114,9 @@ object ChatInsetsMath {
 }
 
 /**
- * Koto Liquid Glass optical surface.
- * Uses multi-layer translucent gradients, soft edge refraction, dynamic top specular highlight,
- * hairline reflective border, and optional hardware-accelerated blur (Android 12+ RenderEffect
- * applied ONLY to a background layer — text stays razor sharp, never per-message heavy blur).
+ * Backward-compatible facade over the Koto Liquid Glass optical renderer ([LiquidGlassContainer]).
+ * Uses real AGSL SDF refraction + backdrop sampling on API 33+, RenderEffect blur on API 31–32,
+ * and crisp GPU frosted fallback on older APIs / Eco mode. Text and icons are never blurred.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -125,136 +124,28 @@ fun LiquidGlassSurface(
     cornerRadius: Dp = 24.dp,
     strong: Boolean = false,
     enableBlurLayer: Boolean = false,
+    material: LiquidGlassMaterial? = null,
     padding: PaddingValues = PaddingValues(KotoSpacing.lg),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val g = LocalKotoGlass.current
-    val cfg = LocalLiquidGlassSettings.current
-    val shape = RoundedCornerShape(cornerRadius)
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-
-    val useScale = cfg.animationsEnabled && onClick != null
-    val scale by animateFloatAsState(
-        targetValue = if (useScale && pressed) 0.975f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "glassScale"
-    )
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (onClick != null && pressed) 0.88f else 1f,
-        animationSpec = tween(durationMillis = 120),
-        label = "glassAlpha"
-    )
-
-    val baseSurface = if (strong) g.glassSurfaceStrong else g.glassSurface
-    // Rendering-only readability clamp (separate from stored LiquidGlassSettings 0.20f..1.0f bounds).
-    val effOpacity = (baseSurface.alpha * (0.45f + 0.72f * cfg.glassOpacity)).coerceIn(0.20f, 0.96f)
-    val surfaceColor = baseSurface.copy(alpha = effOpacity)
-    val specStrength = if (cfg.batterySaverEffects) cfg.specularIntensity * 0.45f else cfg.specularIntensity
-    val canBlur = enableBlurLayer &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        !cfg.batterySaverEffects &&
-        cfg.blurIntensity > 0.05f
-
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            g.glassHighlight.copy(alpha = (g.glassHighlight.alpha * (0.4f + 0.85f * specStrength)).coerceIn(0f, 1f)),
-            g.glassBorder.copy(alpha = (g.glassBorder.alpha * (0.6f + 0.6f * specStrength)).coerceIn(0f, 1f)),
-            if (g.isDark) Color.White.copy(alpha = 0.08f * specStrength) else g.glassBorderStrong.copy(alpha = 0.55f)
-        ),
-        start = Offset(0f, 0f),
-        end = Offset(600f, 600f)
-    )
-
-    val elevation = when {
-        cfg.batterySaverEffects -> 0.dp
-        g.isAmoled -> 0.dp
-        g.isDark -> if (strong) 6.dp else 2.dp
-        else -> if (strong) 10.dp else 4.dp
+    val resolvedMaterial = material ?: when {
+        g.isAmoled -> LiquidGlassMaterial.AMOLED
+        strong && g.isDark -> LiquidGlassMaterial.REGULAR
+        strong -> LiquidGlassMaterial.CRYSTAL
+        enableBlurLayer -> LiquidGlassMaterial.CLEAR
+        else -> LiquidGlassMaterial.REGULAR
     }
-
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = pressAlpha
-            }
-            .then(
-                if (elevation > 0.dp) {
-                    Modifier.shadow(
-                        elevation = elevation,
-                        shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (g.isDark) 0.45f else 0.14f),
-                        spotColor = Color.Black.copy(alpha = if (g.isDark) 0.55f else 0.18f)
-                    )
-                } else Modifier
-            )
-            .clip(shape)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        onClick = onClick
-                    )
-                } else Modifier
-            )
-    ) {
-        // Optional blurred optical substrate (Android 12+ RenderEffect, never blurs foreground text)
-        if (canBlur) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .blur((10f + 16f * cfg.blurIntensity).dp)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                g.glassRefractionTop.copy(alpha = g.glassRefractionTop.alpha * 0.9f),
-                                surfaceColor,
-                                g.glassRefractionBottom
-                            )
-                        )
-                    )
-            )
-        }
-
-        // Core translucent glass layer + soft diagonal refraction sheen
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(surfaceColor)
-                .drawWithContent {
-                    drawContent()
-                    if (specStrength > 0.02f) {
-                        // Top specular lens highlight
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = (if (g.isDark) 0.11f else 0.34f) * specStrength),
-                                    Color.Transparent
-                                ),
-                                endY = size.height * 0.42f
-                            )
-                        )
-                        // Subtle bottom refraction bounce
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    (if (g.isDark) Color.White else Color.Black).copy(alpha = 0.03f * specStrength)
-                                ),
-                                startY = size.height * 0.65f
-                            )
-                        )
-                    }
-                }
-                .border(BorderStroke(0.9.dp, borderBrush), shape)
-        )
-
-        Box(modifier = Modifier.padding(padding), content = content)
-    }
+    LiquidGlassContainer(
+        modifier = modifier,
+        material = resolvedMaterial,
+        cornerRadius = cornerRadius,
+        sampleBackdrop = enableBlurLayer,
+        padding = padding,
+        onClick = onClick,
+        content = content
+    )
 }
 
 @Composable
@@ -342,22 +233,25 @@ fun LiquidGlassNavigation(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     visible: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMeasuredHeightDp: ((Float) -> Unit)? = null
 ) {
     val g = LocalKotoGlass.current
     val cfg = LocalLiquidGlassSettings.current
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val allowMotion = cfg.animationsEnabled && !cfg.reducedMotion
 
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = if (cfg.animationsEnabled) {
+        enter = if (allowMotion) {
             slideInVertically(
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.82f),
                 initialOffsetY = { it + 48 }
             ) + fadeIn(tween(180))
         } else fadeIn(tween(0)),
-        exit = if (cfg.animationsEnabled) {
+        exit = if (allowMotion) {
             slideOutVertically(
                 animationSpec = tween(180),
                 targetOffsetY = { it + 48 }
@@ -367,47 +261,77 @@ fun LiquidGlassNavigation(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                // Soft optical fade gradient behind dock so scrolling text never competes with labels
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            (if (g.isAmoled) Color.Black else g.bgBottom).copy(alpha = if (g.isDark) 0.56f else 0.68f),
+                            (if (g.isAmoled) Color.Black else g.bgBottom).copy(alpha = if (g.isDark) 0.84f else 0.88f)
+                        )
+                    )
+                )
+                .onGloballyPositioned { coords ->
+                    val dp = with(density) { coords.size.height.toDp().value }
+                    onMeasuredHeightDp?.invoke(dp)
+                }
                 .navigationBarsPadding()
                 .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm + 2.dp),
             contentAlignment = Alignment.Center
         ) {
-            LiquidGlassSurface(
+            LiquidGlassContainer(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 28.dp,
-                strong = true,
-                enableBlurLayer = true,
+                material = if (g.isAmoled) LiquidGlassMaterial.AMOLED else LiquidGlassMaterial.CLEAR,
+                cornerRadius = 29.dp,
+                sampleBackdrop = true,
+                opacityScale = if (g.isDark) 1.02f else 1.06f,
                 padding = PaddingValues(KotoSpacing.xs + 2.dp)
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val count = destinations.size.coerceAtLeast(1)
                     val itemWidth = maxWidth / count
-                    val indicatorOffset by animateDpAsState(
-                        targetValue = itemWidth * selectedIndex.coerceIn(0, count - 1),
-                        animationSpec = if (cfg.animationsEnabled) {
-                            spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.78f)
+                    val clampedTarget = selectedIndex.coerceIn(0, count - 1)
+                    val animatedPosition by animateFloatAsState(
+                        targetValue = clampedTarget.toFloat(),
+                        animationSpec = if (allowMotion) {
+                            spring(stiffness = 380f, dampingRatio = 0.72f)
                         } else tween(0),
-                        label = "dockPill"
+                        label = "dockLiquidPos"
                     )
+                    // Liquid droplet horizontal stretch & slight vertical squash while travelling
+                    val travelDelta = (animatedPosition - kotlin.math.floor(animatedPosition.toDouble()).toFloat())
+                    val stretchX = if (allowMotion) LiquidGlassMorphEngine.pillStretchFactor(travelDelta, 0.24f) else 1f
+                    val squashY = if (allowMotion) LiquidGlassMorphEngine.pillSquashScaleY(stretchX) else 1f
+                    val indicatorOffset = itemWidth * animatedPosition
 
-                    // Sliding refracted crystal indicator pill
+                    // Single fluid optical indicator pill
                     Box(
                         modifier = Modifier
                             .offset(x = indicatorOffset)
                             .width(itemWidth)
                             .height(50.dp)
                             .padding(horizontal = 2.dp)
+                            .graphicsLayer {
+                                scaleX = stretchX
+                                scaleY = squashY
+                            }
                             .clip(RoundedCornerShape(22.dp))
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        if (g.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.92f),
-                                        if (g.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE7ECF2).copy(alpha = 0.72f)
+                                        if (g.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f),
+                                        if (g.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE4EAF1).copy(alpha = 0.78f)
                                     )
                                 )
                             )
                             .border(
-                                0.8.dp,
-                                Brush.verticalGradient(listOf(g.glassHighlight, g.glassBorder)),
+                                if (cfg.highContrast) 1.2.dp else 0.85.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        if (cfg.highContrast) g.textPrimary.copy(alpha = 0.55f) else g.glassHighlight,
+                                        g.glassBorder
+                                    )
+                                ),
                                 RoundedCornerShape(22.dp)
                             )
                     )
@@ -436,13 +360,13 @@ fun LiquidGlassNavigation(
                                 Icon(
                                     imageVector = dest.icon,
                                     contentDescription = dest.label,
-                                    tint = if (selected) g.textPrimary else g.textTertiary,
+                                    tint = if (selected) g.textPrimary else g.textSecondary,
                                     modifier = Modifier.size(19.dp)
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = dest.label,
-                                    color = if (selected) g.textPrimary else g.textTertiary,
+                                    color = if (selected) g.textPrimary else g.textSecondary,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,

@@ -112,12 +112,15 @@ import com.koto.companion.data.local.MemoryEntryEntity
 import com.koto.companion.data.security.KeystoreVault
 import com.koto.companion.data.localai.LocalModelCatalog
 import com.koto.companion.data.localai.ModelPurpose
+import com.koto.companion.data.localai.VisionCapabilityHelper
 import com.koto.companion.domain.model.AgentStepStatus
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
 import com.koto.companion.domain.model.LiquidGlassSettings
 import com.koto.companion.domain.model.MascotState
+import com.koto.companion.ui.glass.LiquidGlassQualityResolver
+import com.koto.companion.ui.glass.LocalMeasuredDockHeightDp
 import com.koto.companion.domain.model.MemoryCategory
 import com.koto.companion.domain.model.ResponseStyle
 import com.koto.companion.domain.model.WalkFrequency
@@ -167,7 +170,8 @@ fun HomeCompanionScreen(
     val canDraw = Settings.canDrawOverlays(context)
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -378,8 +382,12 @@ fun ChatScreen(
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
     val dockNoNavDp = if (dockVisible && !isImeOpen) {
-        (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2 + 8).dp
+        val fallbackDockDp = (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2 + 8).dp
+        val fromMeasured = (measuredDockDp.dp - navBarBottom + 6.dp).coerceAtLeast(0.dp)
+        maxOf(fromMeasured, fallbackDockDp)
     } else 0.dp
 
     Column(
@@ -971,8 +979,32 @@ fun ProvidersCatalogScreen(
         }
     }
 
+    val filteredUserImported = remember(storedLocal, searchQuery, filterMode, sortMode, favoriteIds) {
+        val q = searchQuery.trim().lowercase()
+        val base = storedLocal.filter { it.isUserImported }.filter { entity ->
+            when (filterMode) {
+                "FAV" -> favoriteIds.contains(entity.id)
+                "READY" -> entity.status == "READY"
+                "CODING" -> entity.displayName.lowercase().contains("coder") || entity.displayName.lowercase().contains("code")
+                "COMPACT" -> entity.ramEstimateMb <= 3200L
+                else -> true
+            }
+        }.filter { entity ->
+            q.isEmpty() ||
+                entity.displayName.lowercase().contains(q) ||
+                entity.quantization.lowercase().contains(q)
+        }
+        when (sortMode) {
+            "SIZE" -> base.sortedBy { it.fileSizeBytes }
+            "SPEED" -> base.sortedByDescending { it.benchTokPerSec }
+            "FAV" -> base.sortedByDescending { if (favoriteIds.contains(it.id)) 1 else 0 }
+            else -> base.sortedBy { it.displayName }
+        }
+    }
+
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1076,6 +1108,41 @@ fun ProvidersCatalogScreen(
                     )
                 }
             }
+            if (filteredUserImported.isNotEmpty()) {
+                item {
+                    Text(
+                        "Импортированные модели (${filteredUserImported.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = g.textPrimary
+                    )
+                }
+                items(filteredUserImported, key = { "imp_${it.id}" }) { entity ->
+                    val isLoaded = localRuntime.loadedModelId == entity.id
+                    ModelCard(
+                        data = ModelCardData(
+                            id = entity.id,
+                            title = entity.displayName,
+                            subtitle = "Пользовательская GGUF",
+                            brandKey = ModelBrandIconResolver.resolveKeyForLocalModel(
+                                family = "",
+                                developer = "",
+                                displayName = entity.displayName,
+                                isUserImported = true
+                            ),
+                            quantizationLabel = entity.quantization,
+                            fileSizeLabel = LocalModelCatalog.formatSize(entity.fileSizeBytes),
+                            ramEstimateLabel = "~${entity.ramEstimateMb} МБ RAM",
+                            measuredTokPerSec = entity.benchTokPerSec,
+                            statusBadge = if (isLoaded) "Используется" else "Готова",
+                            statusIsActive = isLoaded || entity.status == "READY",
+                            isFavorite = favoriteIds.contains(entity.id),
+                            isHighlighted = isLoaded
+                        ),
+                        onToggleFavorite = { vm.toggleFavoriteModel(entity.id) },
+                        onClick = onOpenLocalModels
+                    )
+                }
+            }
             items(filteredLocal, key = { it.id }) { spec ->
                 val stored = storedById[spec.id]
                 val isLoaded = localRuntime.loadedModelId == spec.id
@@ -1092,10 +1159,10 @@ fun ProvidersCatalogScreen(
                         fileSizeLabel = LocalModelCatalog.formatSize(spec.fileSizeBytes),
                         ramEstimateLabel = "~${String.format(Locale.US, "%.1f", spec.estimatedRamMb / 1024f)} ГБ RAM",
                         measuredTokPerSec = stored?.benchTokPerSec ?: 0.0,
-                        supportsVision = spec.supportsVision,
-                        supportsTools = spec.purpose == ModelPurpose.CODING || spec.purpose == ModelPurpose.GENERAL,
+                        supportsVision = VisionCapabilityHelper.supportsVisionLocal(spec),
+                        supportsTools = VisionCapabilityHelper.supportsToolsLocal(spec),
                         statusBadge = when {
-                            isLoaded -> "Активна"
+                            isLoaded -> "Используется"
                             isReady -> "Готова"
                             else -> "GGUF"
                         },
@@ -1110,20 +1177,18 @@ fun ProvidersCatalogScreen(
         } else {
             items(filteredCloud, key = { it.type.name }) { item ->
                 val favKey = "cloud_${item.type.name}"
+                val effectiveModel = item.model.ifBlank { item.type.defaultModelHint }
                 ModelCard(
                     data = ModelCardData(
                         id = favKey,
                         title = item.type.displayName,
-                        subtitle = item.model.ifBlank { item.type.defaultModelHint },
+                        subtitle = effectiveModel,
                         brandKey = ModelBrandIconResolver.resolveKeyForProvider(item.type),
-                        supportsVision = item.type in setOf(AiProviderType.OPENAI, AiProviderType.GEMINI, AiProviderType.ANTHROPIC, AiProviderType.OPENROUTER, AiProviderType.XAI, AiProviderType.QWEN),
-                        supportsTools = item.type != AiProviderType.CUSTOM,
-                        statusBadge = when {
-                            item.isActive && item.configured -> "Активен"
-                            item.configured -> "Подключён"
-                            else -> "Не настроен"
-                        },
-                        statusIsActive = item.isActive || item.configured,
+                        supportsVision = VisionCapabilityHelper.supportsVisionCloud(item.type, effectiveModel),
+                        supportsTools = VisionCapabilityHelper.supportsToolsCloud(item.type, effectiveModel),
+                        statusBadge = item.connectionStatus.label,
+                        statusIsError = item.connectionStatus.isError,
+                        statusIsActive = item.connectionStatus.isReady,
                         isFavorite = favoriteIds.contains(favKey),
                         isHighlighted = item.isActive
                     ),
@@ -1164,7 +1229,8 @@ fun ProviderDetailScreen(
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -1347,7 +1413,8 @@ fun WorkspaceScreen(
         Spacer(Modifier.height(12.dp))
 
         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+        val measuredDockDp = LocalMeasuredDockHeightDp.current
+        val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -1574,7 +1641,8 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
     var category by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+    val measuredDockDp = LocalMeasuredDockHeightDp.current
+    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -1619,11 +1687,36 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
                     onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(specularIntensity = it)) },
                     valueRange = LiquidGlassSettings.MIN_SPECULAR_INTENSITY..LiquidGlassSettings.MAX_SPECULAR_INTENSITY
                 )
+                Text("Качество рендеринга", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                KotoSegmentedBar(
+                    items = listOf(
+                        LiquidGlassQualityResolver.PREF_AUTO to "Авто",
+                        LiquidGlassQualityResolver.PREF_ULTRA to "Ultra",
+                        LiquidGlassQualityResolver.PREF_HIGH to "High",
+                        LiquidGlassQualityResolver.PREF_BALANCED to "Bal",
+                        LiquidGlassQualityResolver.PREF_ECO to "Eco"
+                    ),
+                    selectedId = glassSettings.qualityPreference,
+                    onSelect = { pref ->
+                        vm.updateLiquidGlassSettings(glassSettings.copy(qualityPreference = pref))
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
                 SettingToggleRow("Плавные анимации", glassSettings.animationsEnabled) {
                     vm.updateLiquidGlassSettings(glassSettings.copy(animationsEnabled = it))
                 }
-                SettingToggleRow("Экономия батареи (без размытия)", glassSettings.batterySaverEffects) {
+                SettingToggleRow("Экономия батареи (Eco)", glassSettings.batterySaverEffects) {
                     vm.updateLiquidGlassSettings(glassSettings.copy(batterySaverEffects = it))
+                }
+                SettingToggleRow("Высокая контрастность", glassSettings.highContrast) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(highContrast = it))
+                }
+                SettingToggleRow("Уменьшить прозрачность", glassSettings.reducedTransparency) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(reducedTransparency = it))
+                }
+                SettingToggleRow("Уменьшить движение", glassSettings.reducedMotion) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(reducedMotion = it))
                 }
             }
         }

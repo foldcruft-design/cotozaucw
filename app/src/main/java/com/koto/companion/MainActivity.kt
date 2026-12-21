@@ -59,6 +59,12 @@ import com.koto.companion.ui.screens.ProvidersCatalogScreen
 import com.koto.companion.ui.screens.SettingsMemoryScreen
 import com.koto.companion.ui.screens.WidgetStudioScreen
 import com.koto.companion.ui.screens.WorkspaceScreen
+import androidx.compose.runtime.CompositionLocalProvider
+import com.koto.companion.domain.model.AppThemeMode
+import com.koto.companion.ui.glass.LiquidGlassBackdropProvider
+import com.koto.companion.ui.glass.LiquidGlassQualityManager
+import com.koto.companion.ui.glass.LocalMeasuredDockHeightDp
+import com.koto.companion.ui.glass.rememberLiquidGlassBackdropState
 import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.KotoTheme
 import com.koto.companion.ui.viewmodel.KotoViewModel
@@ -84,6 +90,9 @@ class MainActivity : ComponentActivity() {
             val exportedJson by vm.exportedMemoryJson.collectAsState()
             val statusBanner by vm.statusBanner.collectAsState()
             val chatError by vm.chatError.collectAsState()
+            val hardware by vm.deviceHardware.collectAsState()
+            val isStreaming by vm.isStreaming.collectAsState()
+            val localRuntime by vm.localRuntimeState.collectAsState()
             val context = LocalContext.current
             val density = LocalDensity.current
 
@@ -158,110 +167,151 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
+                val isStreamingLocalLlm = isStreaming && localRuntime.loadedModelId != null
+                val resolvedQuality = remember(glassSettings, hardware.thermalLevel, isStreamingLocalLlm, themeMode) {
+                    LiquidGlassQualityManager.currentQuality(
+                        settings = glassSettings,
+                        thermalLevel = hardware.thermalLevel,
+                        isStreamingLocalLlm = isStreamingLocalLlm,
+                        isAmoledTheme = themeMode == AppThemeMode.AMOLED
+                    )
+                }
+                val backdropState = rememberLiquidGlassBackdropState(
+                    quality = resolvedQuality,
+                    thermalLevel = hardware.thermalLevel,
+                    isStreamingLocalLlm = isStreamingLocalLlm
+                )
+
                 // Single source of truth for WindowInsets — zero double application!
                 val imeBottomPx = WindowInsets.ime.getBottom(density)
                 val isImeOpen = ChatInsetsMath.isImeOpen(imeBottomPx)
                 val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 val dockVisible = !isImeOpen
+                val fallbackDockReserveDp = ChatInsetsMath.dockReserveDp(navBarBottomDp.value.toInt(), dockVisible)
+                val effectiveDockHeightDp = if (dockVisible && backdropState.measuredDockHeightDp > 0f) {
+                    maxOf(backdropState.measuredDockHeightDp, fallbackDockReserveDp.toFloat())
+                } else {
+                    fallbackDockReserveDp.toFloat()
+                }
                 val snackbarBottomDp = if (isImeOpen) KotoSpacing.sm else {
-                    ChatInsetsMath.dockReserveDp(navBarBottomDp.value.toInt(), dockVisible).dp + KotoSpacing.xs
+                    effectiveDockHeightDp.dp + KotoSpacing.xs
                 }
 
-                KotoBackdrop {
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        snackbarHost = {
-                            SnackbarHost(
-                                hostState = snackbarHostState,
-                                modifier = Modifier
-                                    .imePadding()
-                                    .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
-                                    .padding(bottom = snackbarBottomDp)
-                            )
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                                .consumeWindowInsets(innerPadding)
-                                .statusBarsPadding()
-                        ) {
-                            when {
-                                showWidgetStudio -> WidgetStudioScreen(vm = vm)
-                                showLocalModels -> LocalModelsScreen(
-                                    vm = vm,
-                                    onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) },
-                                    onBack = { showLocalModels = false }
+                CompositionLocalProvider(LocalMeasuredDockHeightDp provides effectiveDockHeightDp) {
+                    KotoBackdrop {
+                        Scaffold(
+                            containerColor = Color.Transparent,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            snackbarHost = {
+                                SnackbarHost(
+                                    hostState = snackbarHostState,
+                                    modifier = Modifier
+                                        .imePadding()
+                                        .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
+                                        .padding(bottom = snackbarBottomDp)
                                 )
-                                showKotoWorkspace -> KotoWorkspaceScreen(
-                                    vm = vm,
-                                    onPickWorkspaceFolder = { safTreeLauncher.launch(null) },
-                                    onBack = { showKotoWorkspace = false }
-                                )
-                                selectedTab == 0 -> HomeCompanionScreen(
-                                    vm = vm,
-                                    onOpenChat = { selectedTab = 1 },
-                                    onOpenTools = { selectedTab = 2 },
-                                    onOpenWidgets = { showWidgetStudio = true },
-                                    onOpenModels = { showLocalModels = true },
-                                    onOpenWorkspace = { showKotoWorkspace = true }
-                                )
-                                selectedTab == 1 -> ChatScreen(
-                                    vm = vm,
-                                    isImeOpen = isImeOpen,
-                                    dockVisible = dockVisible,
-                                    onPickAttachment = {
-                                        attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json"))
-                                    },
-                                    onRequestMic = requestMic
-                                )
-                                selectedTab == 2 -> WorkspaceScreen(
-                                    vm = vm,
-                                    onPickSafFolder = { safTreeLauncher.launch(null) },
-                                    onRequestCalendar = {
-                                        calendarLauncher.launch(
-                                            arrayOf(
-                                                Manifest.permission.READ_CALENDAR,
-                                                Manifest.permission.WRITE_CALENDAR
-                                            )
-                                        )
-                                    }
-                                )
-                                selectedTab == 3 -> {
-                                    val detail = editingProvider
-                                    if (detail != null) {
-                                        ProviderDetailScreen(
-                                            provider = detail,
-                                            vm = vm,
-                                            onBack = { editingProvider = null }
-                                        )
-                                    } else {
-                                        ProvidersCatalogScreen(
-                                            vm = vm,
-                                            onSelectProvider = { editingProvider = it },
-                                            onOpenLocalModels = { showLocalModels = true },
-                                            onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) }
-                                        )
-                                    }
-                                }
-                                else -> SettingsMemoryScreen(vm = vm)
                             }
-
-                            LiquidGlassNavigation(
-                                destinations = destinations,
-                                selectedIndex = selectedTab,
-                                visible = dockVisible,
-                                onSelect = {
-                                    showWidgetStudio = false
-                                    showLocalModels = false
-                                    showKotoWorkspace = false
-                                    if (it != 3) editingProvider = null
-                                    selectedTab = it
-                                },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                                    .consumeWindowInsets(innerPadding)
+                            ) {
+                                // Live shared optical backdrop: scrolling screens recorded in Layer 1,
+                                // floating navigation dock refracts them live in Layer 2!
+                                LiquidGlassBackdropProvider(
+                                    backdropState = backdropState,
+                                    backdropContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .statusBarsPadding()
+                                        ) {
+                                            when {
+                                                showWidgetStudio -> WidgetStudioScreen(vm = vm)
+                                                showLocalModels -> LocalModelsScreen(
+                                                    vm = vm,
+                                                    onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) },
+                                                    onBack = { showLocalModels = false }
+                                                )
+                                                showKotoWorkspace -> KotoWorkspaceScreen(
+                                                    vm = vm,
+                                                    onPickWorkspaceFolder = { safTreeLauncher.launch(null) },
+                                                    onBack = { showKotoWorkspace = false }
+                                                )
+                                                selectedTab == 0 -> HomeCompanionScreen(
+                                                    vm = vm,
+                                                    onOpenChat = { selectedTab = 1 },
+                                                    onOpenTools = { selectedTab = 2 },
+                                                    onOpenWidgets = { showWidgetStudio = true },
+                                                    onOpenModels = { showLocalModels = true },
+                                                    onOpenWorkspace = { showKotoWorkspace = true }
+                                                )
+                                                selectedTab == 1 -> ChatScreen(
+                                                    vm = vm,
+                                                    isImeOpen = isImeOpen,
+                                                    dockVisible = dockVisible,
+                                                    onPickAttachment = {
+                                                        attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json"))
+                                                    },
+                                                    onRequestMic = requestMic
+                                                )
+                                                selectedTab == 2 -> WorkspaceScreen(
+                                                    vm = vm,
+                                                    onPickSafFolder = { safTreeLauncher.launch(null) },
+                                                    onRequestCalendar = {
+                                                        calendarLauncher.launch(
+                                                            arrayOf(
+                                                                Manifest.permission.READ_CALENDAR,
+                                                                Manifest.permission.WRITE_CALENDAR
+                                                            )
+                                                        )
+                                                    }
+                                                )
+                                                selectedTab == 3 -> {
+                                                    val detail = editingProvider
+                                                    if (detail != null) {
+                                                        ProviderDetailScreen(
+                                                            provider = detail,
+                                                            vm = vm,
+                                                            onBack = { editingProvider = null }
+                                                        )
+                                                    } else {
+                                                        ProvidersCatalogScreen(
+                                                            vm = vm,
+                                                            onSelectProvider = { editingProvider = it },
+                                                            onOpenLocalModels = { showLocalModels = true },
+                                                            onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) }
+                                                        )
+                                                    }
+                                                }
+                                                else -> SettingsMemoryScreen(vm = vm)
+                                            }
+                                        }
+                                    },
+                                    overlayContent = {
+                                        LiquidGlassNavigation(
+                                            destinations = destinations,
+                                            selectedIndex = selectedTab,
+                                            visible = dockVisible,
+                                            onSelect = {
+                                                showWidgetStudio = false
+                                                showLocalModels = false
+                                                showKotoWorkspace = false
+                                                if (it != 3) editingProvider = null
+                                                selectedTab = it
+                                            },
+                                            onMeasuredHeightDp = { h ->
+                                                if (h > 0f && kotlin.math.abs(backdropState.measuredDockHeightDp - h) > 0.5f) {
+                                                    backdropState.measuredDockHeightDp = h
+                                                }
+                                            },
+                                            modifier = Modifier.align(Alignment.BottomCenter)
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

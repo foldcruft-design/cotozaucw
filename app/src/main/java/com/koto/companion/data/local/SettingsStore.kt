@@ -54,7 +54,11 @@ class SettingsStore(private val context: Context) {
             glassOpacity = prefs[KEY_GLASS_OPACITY] ?: LiquidGlassSettings.DEFAULT_GLASS_OPACITY,
             specularIntensity = prefs[KEY_GLASS_SPECULAR] ?: LiquidGlassSettings.DEFAULT_SPECULAR_INTENSITY,
             animationsEnabled = prefs[KEY_GLASS_ANIMATIONS] ?: true,
-            batterySaverEffects = prefs[KEY_GLASS_BATTERY_SAVER] ?: false
+            batterySaverEffects = prefs[KEY_GLASS_BATTERY_SAVER] ?: false,
+            highContrast = prefs[KEY_GLASS_HIGH_CONTRAST] ?: false,
+            reducedTransparency = prefs[KEY_GLASS_REDUCED_TRANSPARENCY] ?: false,
+            reducedMotion = prefs[KEY_GLASS_REDUCED_MOTION] ?: false,
+            qualityPreference = prefs[KEY_GLASS_QUALITY_PREF] ?: LiquidGlassSettings.DEFAULT_QUALITY_PREF
         ).normalized()
     }
 
@@ -181,6 +185,10 @@ class SettingsStore(private val context: Context) {
             prefs[KEY_GLASS_SPECULAR] = n.specularIntensity
             prefs[KEY_GLASS_ANIMATIONS] = n.animationsEnabled
             prefs[KEY_GLASS_BATTERY_SAVER] = n.batterySaverEffects
+            prefs[KEY_GLASS_HIGH_CONTRAST] = n.highContrast
+            prefs[KEY_GLASS_REDUCED_TRANSPARENCY] = n.reducedTransparency
+            prefs[KEY_GLASS_REDUCED_MOTION] = n.reducedMotion
+            prefs[KEY_GLASS_QUALITY_PREF] = n.qualityPreference
         }
     }
 
@@ -320,6 +328,10 @@ class SettingsStore(private val context: Context) {
         private val KEY_GLASS_SPECULAR = floatPreferencesKey("glass_specular")
         private val KEY_GLASS_ANIMATIONS = booleanPreferencesKey("glass_animations")
         private val KEY_GLASS_BATTERY_SAVER = booleanPreferencesKey("glass_battery_saver")
+        private val KEY_GLASS_HIGH_CONTRAST = booleanPreferencesKey("glass_high_contrast")
+        private val KEY_GLASS_REDUCED_TRANSPARENCY = booleanPreferencesKey("glass_reduced_transparency")
+        private val KEY_GLASS_REDUCED_MOTION = booleanPreferencesKey("glass_reduced_motion")
+        private val KEY_GLASS_QUALITY_PREF = stringPreferencesKey("glass_quality_pref")
         private val KEY_FAVORITE_MODELS = stringPreferencesKey("favorite_model_ids")
     }
 }
