@@ -256,17 +256,31 @@ enum class AppThemeMode(val label: String) {
 
 @Serializable
 data class LiquidGlassSettings(
-    val blurIntensity: Float = 0.72f,
-    val glassOpacity: Float = 0.68f,
-    val specularIntensity: Float = 0.78f,
+    val blurIntensity: Float = DEFAULT_BLUR_INTENSITY,
+    val glassOpacity: Float = DEFAULT_GLASS_OPACITY,
+    val specularIntensity: Float = DEFAULT_SPECULAR_INTENSITY,
     val animationsEnabled: Boolean = true,
     val batterySaverEffects: Boolean = false
 ) {
     fun normalized(): LiquidGlassSettings = copy(
-        blurIntensity = blurIntensity.coerceIn(0f, 1f),
-        glassOpacity = glassOpacity.coerceIn(0.25f, 0.96f),
-        specularIntensity = specularIntensity.coerceIn(0f, 1f)
+        blurIntensity = blurIntensity.coerceIn(MIN_BLUR_INTENSITY, MAX_BLUR_INTENSITY),
+        glassOpacity = glassOpacity.coerceIn(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY),
+        specularIntensity = specularIntensity.coerceIn(MIN_SPECULAR_INTENSITY, MAX_SPECULAR_INTENSITY)
     )
+
+    companion object {
+        const val MIN_BLUR_INTENSITY = 0.0f
+        const val MAX_BLUR_INTENSITY = 1.0f
+        const val DEFAULT_BLUR_INTENSITY = 0.72f
+
+        const val MIN_GLASS_OPACITY = 0.20f
+        const val MAX_GLASS_OPACITY = 1.0f
+        const val DEFAULT_GLASS_OPACITY = 0.68f
+
+        const val MIN_SPECULAR_INTENSITY = 0.0f
+        const val MAX_SPECULAR_INTENSITY = 1.0f
+        const val DEFAULT_SPECULAR_INTENSITY = 0.78f
+    }
 }
 
 @Serializable

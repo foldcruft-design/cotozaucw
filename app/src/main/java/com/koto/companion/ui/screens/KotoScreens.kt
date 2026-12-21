@@ -116,6 +116,7 @@ import com.koto.companion.domain.model.AgentStepStatus
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.LiquidGlassSettings
 import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.MemoryCategory
 import com.koto.companion.domain.model.ResponseStyle
@@ -1604,19 +1605,19 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
                 LiquidGlassSlider(
                     value = glassSettings.blurIntensity,
                     onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(blurIntensity = it)) },
-                    valueRange = 0f..1f
+                    valueRange = LiquidGlassSettings.MIN_BLUR_INTENSITY..LiquidGlassSettings.MAX_BLUR_INTENSITY
                 )
                 Text("Прозрачность панелей: ${(glassSettings.glassOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
                 LiquidGlassSlider(
                     value = glassSettings.glassOpacity,
                     onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(glassOpacity = it)) },
-                    valueRange = 0.2f..1f
+                    valueRange = LiquidGlassSettings.MIN_GLASS_OPACITY..LiquidGlassSettings.MAX_GLASS_OPACITY
                 )
                 Text("Интенсивность бликов: ${(glassSettings.specularIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
                 LiquidGlassSlider(
                     value = glassSettings.specularIntensity,
                     onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(specularIntensity = it)) },
-                    valueRange = 0f..1f
+                    valueRange = LiquidGlassSettings.MIN_SPECULAR_INTENSITY..LiquidGlassSettings.MAX_SPECULAR_INTENSITY
                 )
                 SettingToggleRow("Плавные анимации", glassSettings.animationsEnabled) {
                     vm.updateLiquidGlassSettings(glassSettings.copy(animationsEnabled = it))

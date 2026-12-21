@@ -148,6 +148,7 @@ fun LiquidGlassSurface(
     )
 
     val baseSurface = if (strong) g.glassSurfaceStrong else g.glassSurface
+    // Rendering-only readability clamp (separate from stored LiquidGlassSettings 0.20f..1.0f bounds).
     val effOpacity = (baseSurface.alpha * (0.45f + 0.72f * cfg.glassOpacity)).coerceIn(0.20f, 0.96f)
     val surfaceColor = baseSurface.copy(alpha = effOpacity)
     val specStrength = if (cfg.batterySaverEffects) cfg.specularIntensity * 0.45f else cfg.specularIntensity

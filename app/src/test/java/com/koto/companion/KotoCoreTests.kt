@@ -17,6 +17,7 @@ import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.ApiFormat
 import com.koto.companion.domain.model.ChatAttachment
 import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.LiquidGlassSettings
 import com.koto.companion.domain.model.MascotPose
 import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.PromptMessage
@@ -929,18 +930,29 @@ class KotoCoreTests {
 
     @Test
     fun liquidGlassSettingsAndThemePalette_clampRangesAndIncludeAmoled() {
-        val clamped = com.koto.companion.domain.model.LiquidGlassSettings(
+        val clamped = LiquidGlassSettings(
             blurIntensity = 2.5f,
             glassOpacity = 0.01f,
             specularIntensity = -0.3f,
             animationsEnabled = false,
             batterySaverEffects = true
         ).normalized()
-        assertEquals(1f, clamped.blurIntensity, 1e-4f)
-        assertEquals(0.20f, clamped.glassOpacity, 1e-4f)
-        assertEquals(0f, clamped.specularIntensity, 1e-4f)
+        assertEquals(LiquidGlassSettings.MAX_BLUR_INTENSITY, clamped.blurIntensity, 1e-4f)
+        assertEquals(0.20f, LiquidGlassSettings.MIN_GLASS_OPACITY, 1e-4f)
+        assertEquals(LiquidGlassSettings.MIN_GLASS_OPACITY, clamped.glassOpacity, 1e-4f)
+        assertEquals(LiquidGlassSettings.MIN_SPECULAR_INTENSITY, clamped.specularIntensity, 1e-4f)
         assertFalse(clamped.animationsEnabled)
         assertTrue(clamped.batterySaverEffects)
+
+        val clampedOpposite = LiquidGlassSettings(
+            blurIntensity = -0.5f,
+            glassOpacity = 1.5f,
+            specularIntensity = 1.8f
+        ).normalized()
+        assertEquals(LiquidGlassSettings.MIN_BLUR_INTENSITY, clampedOpposite.blurIntensity, 1e-4f)
+        assertEquals(1.0f, LiquidGlassSettings.MAX_GLASS_OPACITY, 1e-4f)
+        assertEquals(LiquidGlassSettings.MAX_GLASS_OPACITY, clampedOpposite.glassOpacity, 1e-4f)
+        assertEquals(LiquidGlassSettings.MAX_SPECULAR_INTENSITY, clampedOpposite.specularIntensity, 1e-4f)
 
         assertTrue(com.koto.companion.domain.model.AppThemeMode.entries.contains(com.koto.companion.domain.model.AppThemeMode.AMOLED))
         assertEquals(4f, com.koto.companion.ui.theme.KotoSpacing.xs.value, 1e-4f)

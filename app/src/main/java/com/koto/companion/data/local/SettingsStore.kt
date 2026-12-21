@@ -50,9 +50,9 @@ class SettingsStore(private val context: Context) {
 
     val liquidGlassSettingsFlow: Flow<LiquidGlassSettings> = context.dataStore.data.map { prefs ->
         LiquidGlassSettings(
-            blurIntensity = prefs[KEY_GLASS_BLUR] ?: 0.72f,
-            glassOpacity = prefs[KEY_GLASS_OPACITY] ?: 0.68f,
-            specularIntensity = prefs[KEY_GLASS_SPECULAR] ?: 0.78f,
+            blurIntensity = prefs[KEY_GLASS_BLUR] ?: LiquidGlassSettings.DEFAULT_BLUR_INTENSITY,
+            glassOpacity = prefs[KEY_GLASS_OPACITY] ?: LiquidGlassSettings.DEFAULT_GLASS_OPACITY,
+            specularIntensity = prefs[KEY_GLASS_SPECULAR] ?: LiquidGlassSettings.DEFAULT_SPECULAR_INTENSITY,
             animationsEnabled = prefs[KEY_GLASS_ANIMATIONS] ?: true,
             batterySaverEffects = prefs[KEY_GLASS_BATTERY_SAVER] ?: false
         ).normalized()
