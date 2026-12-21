@@ -13,6 +13,7 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
+import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import android.appwidget.AppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidget
@@ -21,7 +22,6 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -186,7 +186,7 @@ private fun EmptyGlassWidget(context: Context, systemDark: Boolean, appWidgetId:
             .cornerRadius(26.dp)
             .background(ColorProvider(Color(palette.rimBorderArgb.toInt())))
             .padding(1.dp)
-            .clickable(actionStartActivity(openIntent))
+            .clickable(androidx.glance.appwidget.action.actionStartActivity(openIntent))
     ) {
         Column(
             modifier = GlanceModifier
@@ -272,7 +272,7 @@ private fun KotoGlassWidgetBody(
                 Row(
                     modifier = GlanceModifier
                         .fillMaxWidth()
-                        .clickable(actionStartActivity(openIntent)),
+                        .clickable(androidx.glance.appwidget.action.actionStartActivity(openIntent)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (spec.style.showMascot) {
