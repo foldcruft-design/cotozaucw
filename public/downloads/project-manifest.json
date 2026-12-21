@@ -1,8 +1,8 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 5953921,
+  "sizeBytes": 5953945,
   "fileCount": 129,
-  "sha256": "aa380855f09dad1ee9297d2ead61146a8a0e6fab4dc59dd21bfa339149e760c2",
+  "sha256": "22c4418733b6f9022d5f427cdb4016dd6b374e690a3f902e35b6b8622d8e1466",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
@@ -13,5 +13,5 @@
   "cppFileCount": 1,
   "brandIconDrawables": 17,
   "designSystem": "Koto Liquid Glass (monochrome)",
-  "updatedAt": "2026-12-21T17:24:52Z"
+  "updatedAt": "2026-12-21T17:51:24Z"
 }
