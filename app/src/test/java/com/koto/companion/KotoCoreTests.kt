@@ -899,4 +899,90 @@ class KotoCoreTests {
         assertTrue(tokens.any { it.kind == com.koto.companion.data.markdown.CodeTokenKind.KEYWORD && it.text == "fun" })
         assertTrue(tokens.any { it.kind == com.koto.companion.data.markdown.CodeTokenKind.NUMBER && it.text == "123" })
     }
+
+    @Test
+    fun chatInsetsMath_eliminatesDoublePaddingForImeAndNavModes() {
+        val gestureClosed = com.koto.companion.ui.components.ChatInsetsMath.chatInputBottomClearanceDp(
+            imeBottomDp = 0,
+            navBarBottomDp = 16,
+            dockVisible = true
+        )
+        val threeButtonClosed = com.koto.companion.ui.components.ChatInsetsMath.chatInputBottomClearanceDp(
+            imeBottomDp = 0,
+            navBarBottomDp = 48,
+            dockVisible = true
+        )
+        assertTrue(threeButtonClosed > gestureClosed)
+        assertEquals(32, threeButtonClosed - gestureClosed)
+
+        val imeOpen = com.koto.companion.ui.components.ChatInsetsMath.chatInputBottomClearanceDp(
+            imeBottomDp = 310,
+            navBarBottomDp = 48,
+            dockVisible = false
+        )
+        assertEquals(320, imeOpen)
+        assertTrue(com.koto.companion.ui.components.ChatInsetsMath.isImeOpen(310))
+        assertFalse(com.koto.companion.ui.components.ChatInsetsMath.isImeOpen(0))
+        assertEquals(48, com.koto.companion.ui.components.ChatInsetsMath.dockReserveDp(48, dockVisible = false))
+    }
+
+    @Test
+    fun liquidGlassSettingsAndThemePalette_clampRangesAndIncludeAmoled() {
+        val clamped = com.koto.companion.domain.model.LiquidGlassSettings(
+            blurIntensity = 2.5f,
+            glassOpacity = 0.01f,
+            specularIntensity = -0.3f,
+            animationsEnabled = false,
+            batterySaverEffects = true
+        ).normalized()
+        assertEquals(1f, clamped.blurIntensity, 1e-4f)
+        assertEquals(0.20f, clamped.glassOpacity, 1e-4f)
+        assertEquals(0f, clamped.specularIntensity, 1e-4f)
+        assertFalse(clamped.animationsEnabled)
+        assertTrue(clamped.batterySaverEffects)
+
+        assertTrue(com.koto.companion.domain.model.AppThemeMode.entries.contains(com.koto.companion.domain.model.AppThemeMode.AMOLED))
+        assertEquals(4f, com.koto.companion.ui.theme.KotoSpacing.xs.value, 1e-4f)
+        assertEquals(8f, com.koto.companion.ui.theme.KotoSpacing.sm.value, 1e-4f)
+        assertEquals(12f, com.koto.companion.ui.theme.KotoSpacing.md.value, 1e-4f)
+        assertEquals(16f, com.koto.companion.ui.theme.KotoSpacing.lg.value, 1e-4f)
+        assertEquals(24f, com.koto.companion.ui.theme.KotoSpacing.xl.value, 1e-4f)
+        assertEquals(32f, com.koto.companion.ui.theme.KotoSpacing.xxl.value, 1e-4f)
+    }
+
+    @Test
+    fun modelBrandIconResolver_mapsEveryProviderAndLocalFamilyWithoutFallbacksOnKnownBrands() {
+        val resolver = com.koto.companion.ui.components.ModelBrandIconResolver
+        for (provider in AiProviderType.entries) {
+            val key = resolver.resolveKeyForProvider(provider)
+            if (provider == AiProviderType.CUSTOM) {
+                assertEquals(resolver.BrandKey.CUSTOM_API, key)
+            } else {
+                assertTrue("Provider $provider mapped to fallback $key", key != resolver.BrandKey.UNKNOWN_GGUF)
+            }
+        }
+        assertEquals(resolver.BrandKey.QWEN, resolver.resolveKeyForLocalModel("Qwen3", "Alibaba", "Qwen3 1.7B"))
+        assertEquals(resolver.BrandKey.DEEPSEEK, resolver.resolveKeyForLocalModel("DeepSeek-R1", "DeepSeek", "DeepSeek R1 Distill"))
+        assertEquals(resolver.BrandKey.META, resolver.resolveKeyForLocalModel("Llama 3.2", "Meta", "Llama 3.2 3B"))
+        assertEquals(resolver.BrandKey.GEMMA, resolver.resolveKeyForLocalModel("Gemma 3", "Google", "Gemma 3 4B"))
+        assertEquals(resolver.BrandKey.MISTRAL, resolver.resolveKeyForLocalModel("Mistral", "Mistral AI", "Mistral 7B"))
+        assertEquals(resolver.BrandKey.PHI, resolver.resolveKeyForLocalModel("Phi-4", "Microsoft", "Phi-4 Mini"))
+        assertEquals(resolver.BrandKey.HUGGINGFACE, resolver.resolveKeyForLocalModel("SmolLM2", "HuggingFace", "SmolLM2 1.7B"))
+        assertEquals(resolver.BrandKey.USER_IMPORTED, resolver.resolveKeyForLocalModel("", "", "my-custom.gguf", isUserImported = true))
+        assertEquals(resolver.BrandKey.UNKNOWN_GGUF, resolver.resolveKeyForLocalModel("", "", "mystery.gguf", isUserImported = false))
+    }
+
+    @Test
+    fun widgetTemplates_supportClockAndQuickLaunchWithNeutralGlassTokens() {
+        val clock = com.koto.companion.widgets.WidgetSpecParser.generateFromPrompt("Создай виджет часы")
+        assertEquals(com.koto.companion.widgets.WidgetTemplate.CLOCK, clock.template)
+        val launch = com.koto.companion.widgets.WidgetSpecParser.generateFromPrompt("Виджет быстрый запуск")
+        assertEquals(com.koto.companion.widgets.WidgetTemplate.QUICK_LAUNCH, launch.template)
+
+        val darkPalette = com.koto.companion.widgets.KotoGlassTokens.resolve(clock.style, systemDark = true)
+        val lightPalette = com.koto.companion.widgets.KotoGlassTokens.resolve(clock.style, systemDark = false)
+        assertEquals(0xFFF6F8FAL, darkPalette.accentArgb)
+        assertEquals(0xFF14171CL, lightPalette.accentArgb)
+    }
 }
+

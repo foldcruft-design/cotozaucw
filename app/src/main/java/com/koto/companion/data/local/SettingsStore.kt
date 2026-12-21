@@ -12,6 +12,7 @@ import com.koto.companion.data.localai.RouterMode
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.LiquidGlassSettings
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.domain.model.PrivacySettings
 import com.koto.companion.domain.model.VoiceSettings
@@ -45,6 +46,21 @@ class SettingsStore(private val context: Context) {
     val themeModeFlow: Flow<AppThemeMode> = context.dataStore.data.map { prefs ->
         val raw = prefs[KEY_THEME_MODE] ?: AppThemeMode.SYSTEM.name
         runCatching { AppThemeMode.valueOf(raw) }.getOrDefault(AppThemeMode.SYSTEM)
+    }
+
+    val liquidGlassSettingsFlow: Flow<LiquidGlassSettings> = context.dataStore.data.map { prefs ->
+        LiquidGlassSettings(
+            blurIntensity = prefs[KEY_GLASS_BLUR] ?: 0.72f,
+            glassOpacity = prefs[KEY_GLASS_OPACITY] ?: 0.68f,
+            specularIntensity = prefs[KEY_GLASS_SPECULAR] ?: 0.78f,
+            animationsEnabled = prefs[KEY_GLASS_ANIMATIONS] ?: true,
+            batterySaverEffects = prefs[KEY_GLASS_BATTERY_SAVER] ?: false
+        ).normalized()
+    }
+
+    val favoriteModelIdsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[KEY_FAVORITE_MODELS].orEmpty()
+        raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
 
     val overlaySettingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
@@ -155,6 +171,28 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun saveLiquidGlassSettings(settings: LiquidGlassSettings) {
+        val n = settings.normalized()
+        context.dataStore.edit { prefs ->
+            prefs[KEY_GLASS_BLUR] = n.blurIntensity
+            prefs[KEY_GLASS_OPACITY] = n.glassOpacity
+            prefs[KEY_GLASS_SPECULAR] = n.specularIntensity
+            prefs[KEY_GLASS_ANIMATIONS] = n.animationsEnabled
+            prefs[KEY_GLASS_BATTERY_SAVER] = n.batterySaverEffects
+        }
+    }
+
+    suspend fun toggleFavoriteModel(modelId: String) {
+        val id = modelId.trim()
+        if (id.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[KEY_FAVORITE_MODELS].orEmpty()
+                .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet()
+            if (!current.add(id)) current.remove(id)
+            prefs[KEY_FAVORITE_MODELS] = current.sorted().joinToString(",")
+        }
     }
 
     suspend fun saveOverlaySettings(settings: OverlaySettings) {
@@ -277,5 +315,11 @@ class SettingsStore(private val context: Context) {
         private val KEY_AUTO_SHRINK_CTX = booleanPreferencesKey("local_auto_shrink_ctx")
         private val KEY_ENABLE_THINKING = booleanPreferencesKey("local_enable_thinking")
         private val KEY_RESPONSE_STYLE = stringPreferencesKey("local_response_style")
+        private val KEY_GLASS_BLUR = floatPreferencesKey("glass_blur")
+        private val KEY_GLASS_OPACITY = floatPreferencesKey("glass_opacity")
+        private val KEY_GLASS_SPECULAR = floatPreferencesKey("glass_specular")
+        private val KEY_GLASS_ANIMATIONS = booleanPreferencesKey("glass_animations")
+        private val KEY_GLASS_BATTERY_SAVER = booleanPreferencesKey("glass_battery_saver")
+        private val KEY_FAVORITE_MODELS = stringPreferencesKey("favorite_model_ids")
     }
 }

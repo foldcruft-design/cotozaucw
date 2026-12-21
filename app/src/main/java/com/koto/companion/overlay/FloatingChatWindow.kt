@@ -20,6 +20,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.koto.companion.MainActivity
 import com.koto.companion.R
 import com.koto.companion.domain.model.AgentExecutionSnapshot
@@ -77,7 +79,8 @@ class FloatingChatWindow(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+            @Suppress("DEPRECATION")
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             x = ((dm.widthPixels - winW) / 2).coerceAtLeast(12)
             val above = anchorY - winH - (10 * density).toInt()
             val below = anchorY + mascotSize + (10 * density).toInt()
@@ -90,8 +93,8 @@ class FloatingChatWindow(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 26 * density
-                setColor(0xEC161A20L.toInt())
-                setStroke((1 * density).toInt(), 0x3DFFFFFF)
+                setColor(0xEA0F1216L.toInt())
+                setStroke((1 * density).toInt(), 0x42FFFFFF)
             }
             elevation = 16 * density
             setPadding((14 * density).toInt(), (12 * density).toInt(), (14 * density).toInt(), (12 * density).toInt())
@@ -204,7 +207,7 @@ class FloatingChatWindow(
             background = GradientDrawable().apply {
                 cornerRadius = 14 * density
                 setColor(0x28FFFFFF)
-                setStroke((1 * density).toInt(), 0x459BAA82)
+                setStroke((1 * density).toInt(), 0x48DCE2E8)
             }
             setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
             layoutParams = LinearLayout.LayoutParams(
@@ -228,12 +231,12 @@ class FloatingChatWindow(
                 topMargin = (6 * density).toInt()
             }
         }
-        confirmBtns.addView(makeActionChip("Подтвердить", 0xFF66744EL.toInt(), density) { onApproveStep() }.apply {
+        confirmBtns.addView(makeActionChip("Подтвердить", 0xFFF6F8FAL.toInt(), density, 0xFF08090BL.toInt()) { onApproveStep() }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = (6 * density).toInt()
             }
         })
-        confirmBtns.addView(makeActionChip("Отклонить", 0xFF343A44L.toInt(), density) { onDeclineStep() }.apply {
+        confirmBtns.addView(makeActionChip("Отклонить", 0xFF282D36L.toInt(), density) { onDeclineStep() }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         confirmRow?.addView(confirmTitle)
@@ -293,17 +296,38 @@ class FloatingChatWindow(
         }
         inputField = edit
 
-        val sendBtn = makeActionChip("→", 0xFF66744EL.toInt(), density) { submitInput() }
+        val sendBtn = makeActionChip("→", 0xFFF6F8FAL.toInt(), density, 0xFF08090BL.toInt()) { submitInput() }
         inputRow.addView(micBtn)
         inputRow.addView(edit)
         inputRow.addView(sendBtn)
         container.addView(inputRow)
+
+        val baseHeight = winH
+        val baseY = lp.y
+        val topSafePx = (40 * density).toInt()
+        val imeGapPx = (10 * density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val bottomObstacle = maxOf(imeBottom, navBottom)
+            val availableH = (dm.heightPixels - bottomObstacle - topSafePx - imeGapPx).coerceAtLeast((220 * density).toInt())
+            val nextH = baseHeight.coerceAtMost(availableH)
+            val maxY = (dm.heightPixels - bottomObstacle - nextH - imeGapPx).coerceAtLeast(topSafePx)
+            val nextY = if (imeBottom > 0) maxY else baseY.coerceIn(topSafePx, maxY)
+            if (lp.height != nextH || lp.y != nextY) {
+                lp.height = nextH
+                lp.y = nextY
+                if (isVisible) runCatching { windowManager.updateViewLayout(container, lp) }
+            }
+            insets
+        }
 
         rootView = container
         params = lp
         lastSummaryRendered = ""
         runCatching {
             windowManager.addView(container, lp)
+            ViewCompat.requestApplyInsets(container)
             isVisible = true
         }
     }
@@ -436,7 +460,7 @@ class FloatingChatWindow(
     private fun makeMicroBtn(label: String, density: Float, onClick: (TextView) -> Unit): TextView =
         TextView(context).apply {
             text = label
-            setTextColor(0xFF9BAA82L.toInt())
+            setTextColor(0xFFDCE2E8L.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
             setOnClickListener { onClick(this) }
@@ -528,10 +552,16 @@ class FloatingChatWindow(
             setOnClickListener { onClick() }
         }
 
-    private fun makeActionChip(label: String, color: Int, density: Float, onClick: () -> Unit): TextView =
+    private fun makeActionChip(
+        label: String,
+        color: Int,
+        density: Float,
+        textColor: Int = Color.WHITE,
+        onClick: () -> Unit
+    ): TextView =
         TextView(context).apply {
             text = label
-            setTextColor(Color.WHITE)
+            setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER

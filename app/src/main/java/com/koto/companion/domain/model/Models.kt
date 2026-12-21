@@ -250,7 +250,23 @@ data class VoiceSettings(
 enum class AppThemeMode(val label: String) {
     SYSTEM("Авто"),
     LIGHT("Светлая"),
-    DARK("Тёмная")
+    DARK("Тёмная"),
+    AMOLED("AMOLED")
+}
+
+@Serializable
+data class LiquidGlassSettings(
+    val blurIntensity: Float = 0.72f,
+    val glassOpacity: Float = 0.68f,
+    val specularIntensity: Float = 0.78f,
+    val animationsEnabled: Boolean = true,
+    val batterySaverEffects: Boolean = false
+) {
+    fun normalized(): LiquidGlassSettings = copy(
+        blurIntensity = blurIntensity.coerceIn(0f, 1f),
+        glassOpacity = glassOpacity.coerceIn(0.25f, 0.96f),
+        specularIntensity = specularIntensity.coerceIn(0f, 1f)
+    )
 }
 
 @Serializable

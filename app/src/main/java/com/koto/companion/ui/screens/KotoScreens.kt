@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,10 +18,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,16 +54,20 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
@@ -99,6 +110,8 @@ import androidx.compose.ui.unit.sp
 import com.koto.companion.data.local.AgentRunEntity
 import com.koto.companion.data.local.MemoryEntryEntity
 import com.koto.companion.data.security.KeystoreVault
+import com.koto.companion.data.localai.LocalModelCatalog
+import com.koto.companion.data.localai.ModelPurpose
 import com.koto.companion.domain.model.AgentStepStatus
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
@@ -107,6 +120,7 @@ import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.MemoryCategory
 import com.koto.companion.domain.model.ResponseStyle
 import com.koto.companion.domain.model.WalkFrequency
+import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.KotoExpandableSection
 import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoPrimaryButton
@@ -114,7 +128,18 @@ import com.koto.companion.ui.components.KotoRichMessage
 import com.koto.companion.ui.components.KotoSecondaryButton
 import com.koto.companion.ui.components.KotoSegmentedBar
 import com.koto.companion.ui.components.KotoStatusIndicator
+import com.koto.companion.ui.components.LiquidGlassChatBubble
+import com.koto.companion.ui.components.LiquidGlassDropdown
+import com.koto.companion.ui.components.LiquidGlassSlider
+import com.koto.companion.ui.components.LiquidGlassSurface
+import com.koto.companion.ui.components.LiquidGlassSwitch
+import com.koto.companion.ui.components.LiquidGlassTextField
+import com.koto.companion.ui.components.ModelBrandGlassContainer
+import com.koto.companion.ui.components.ModelBrandIconResolver
+import com.koto.companion.ui.components.ModelCard
+import com.koto.companion.ui.components.ModelCardData
 import com.koto.companion.ui.mascot.KotoMascotView
+import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
 import kotlinx.coroutines.flow.first
@@ -140,9 +165,12 @@ fun HomeCompanionScreen(
     val activeProvider by vm.activeProvider.collectAsState()
     val canDraw = Settings.canDrawOverlays(context)
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = KotoSpacing.lg + 4.dp, end = KotoSpacing.lg + 4.dp, top = KotoSpacing.lg, bottom = dockBottom),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
@@ -312,6 +340,8 @@ fun HomeCompanionScreen(
 @Composable
 fun ChatScreen(
     vm: KotoViewModel,
+    isImeOpen: Boolean = false,
+    dockVisible: Boolean = true,
     onPickAttachment: () -> Unit,
     onRequestMic: (() -> Unit) -> Unit
 ) {
@@ -333,6 +363,7 @@ fun ChatScreen(
 
     var input by remember { mutableStateOf("") }
     var copiedMsgId by remember { mutableStateOf<Long?>(null) }
+    var showGenSettings by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, streamingText?.length) {
@@ -346,18 +377,30 @@ fun ChatScreen(
         }
     }
 
+    val dockNoNavDp = if (dockVisible && !isImeOpen) {
+        (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2 + 8).dp
+    } else 0.dp
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp)
+            .then(if (!isImeOpen) Modifier.navigationBarsPadding() else Modifier)
+            .padding(
+                start = KotoSpacing.md,
+                end = KotoSpacing.md,
+                top = KotoSpacing.sm,
+                bottom = if (isImeOpen) ChatInsetsMath.INPUT_ABOVE_IME_GAP_DP.dp else dockNoNavDp
+            )
     ) {
-        // Compact header with small Koto avatar and REAL active model label
-        KotoGlassCard(
+        // Compact optical Liquid Glass header with mascot, real active model & expandable settings
+        LiquidGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 20.dp,
-            padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            cornerRadius = 22.dp,
+            enableBlurLayer = true,
+            padding = PaddingValues(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
         ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -393,72 +436,91 @@ fun ChatScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = {
-                    vm.updateVoiceSettings(voiceSettings.copy(ttsEnabled = !voiceSettings.ttsEnabled))
-                }) {
+                IconButton(
+                    onClick = { showGenSettings = !showGenSettings },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Tune,
+                        contentDescription = "Параметры ответа",
+                        tint = if (showGenSettings || localAiSettings.enableThinking) g.textPrimary else g.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        vm.updateVoiceSettings(voiceSettings.copy(ttsEnabled = !voiceSettings.ttsEnabled))
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         if (voiceSettings.ttsEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
                         contentDescription = "Озвучка",
-                        tint = g.textPrimary
+                        tint = g.textPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 KotoSecondaryButton(text = "Новый", onClick = { vm.startNewConversation() })
             }
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val thinkOn = localAiSettings.enableThinking
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (thinkOn) g.oliveSoft else g.buttonSubtleBg,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { vm.setEnableThinking(!thinkOn) }
-                ) {
+            AnimatedVisibility(visible = showGenSettings) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = KotoSpacing.sm)) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Psychology,
-                            contentDescription = "Глубокое мышление",
-                            tint = if (thinkOn) g.oliveAccent else g.textSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (thinkOn) "Мышление: Вкл" else "Мышление: Выкл",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (thinkOn) g.oliveAccent else g.textSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                ResponseStyle.entries.forEach { st ->
-                    val selected = localAiSettings.responseStyle == st
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) g.buttonPrimaryBg else g.buttonSubtleBg,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { vm.setResponseStyle(st) }
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(KotoSpacing.xs + 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = st.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) g.buttonPrimaryFg else g.textSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        val thinkOn = localAiSettings.enableThinking
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (thinkOn) g.buttonPrimaryBg else g.buttonSubtleBg,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { vm.setEnableThinking(!thinkOn) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = KotoSpacing.sm, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(KotoSpacing.xs)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Psychology,
+                                    contentDescription = "Глубокое мышление",
+                                    tint = if (thinkOn) g.buttonPrimaryFg else g.textSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (thinkOn) "Мышление: Вкл" else "Мышление: Выкл",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (thinkOn) g.buttonPrimaryFg else g.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        ResponseStyle.entries.forEach { st ->
+                            val selected = localAiSettings.responseStyle == st
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) g.buttonPrimaryBg else g.buttonSubtleBg,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { vm.setResponseStyle(st) }
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) g.buttonPrimaryFg else g.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = KotoSpacing.sm, vertical = 5.dp)
+                                )
+                            }
+                        }
                     }
                 }
+            }
             }
         }
 
@@ -583,35 +645,28 @@ fun ChatScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
                     ) {
-                        Surface(
-                            modifier = Modifier.widthIn(max = 330.dp),
-                            shape = RoundedCornerShape(
-                                topStart = 20.dp,
-                                topEnd = 20.dp,
-                                bottomStart = if (isUser) 20.dp else 6.dp,
-                                bottomEnd = if (isUser) 6.dp else 20.dp
-                            ),
-                            color = if (isUser) g.buttonPrimaryBg else g.glassSurfaceStrong
+                        LiquidGlassChatBubble(
+                            isUser = isUser,
+                            isError = isErrorMsg,
+                            modifier = if (isUser) Modifier.widthIn(max = 310.dp) else Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                KotoRichMessage(
-                                    markdown = msg.content,
-                                    isStreaming = false,
-                                    isUserBubble = isUser,
-                                    textColor = when {
-                                        isUser -> g.buttonPrimaryFg
-                                        isErrorMsg -> g.danger
-                                        else -> g.textPrimary
-                                    }
-                                )
-                                msg.attachmentName?.let { att ->
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "Файл: $att",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isUser) g.buttonPrimaryFg.copy(alpha = 0.72f) else g.oliveAccent
-                                    )
+                            KotoRichMessage(
+                                markdown = msg.content,
+                                isStreaming = false,
+                                isUserBubble = isUser,
+                                textColor = when {
+                                    isUser -> g.buttonPrimaryFg
+                                    isErrorMsg -> g.danger
+                                    else -> g.textPrimary
                                 }
+                            )
+                            msg.attachmentName?.let { att ->
+                                Spacer(Modifier.height(KotoSpacing.xs))
+                                Text(
+                                    text = "Файл: $att",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isUser) g.buttonPrimaryFg.copy(alpha = 0.72f) else g.textSecondary
+                                )
                             }
                         }
                         if (!isUser && msg.content.isNotBlank() && !isErrorMsg) {
@@ -697,40 +752,27 @@ fun ChatScreen(
             }
             streamingText?.let { live ->
                 item(key = "streaming_draft") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start
+                    LiquidGlassChatBubble(
+                        isUser = false,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            modifier = Modifier.widthIn(max = 330.dp),
-                            shape = RoundedCornerShape(
-                                topStart = 20.dp,
-                                topEnd = 20.dp,
-                                bottomStart = 6.dp,
-                                bottomEnd = 20.dp
-                            ),
-                            color = g.glassSurfaceStrong
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                if (live.isEmpty()) {
-                                    val waitLabel = if (localRuntimeState.isThinkingPhase) {
-                                        "Анализирую запрос…"
-                                    } else {
-                                        "Формирую ответ…"
-                                    }
-                                    Text(
-                                        text = waitLabel,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = g.textSecondary
-                                    )
-                                } else {
-                                    KotoRichMessage(
-                                        markdown = live,
-                                        isStreaming = true,
-                                        textColor = g.textPrimary
-                                    )
-                                }
+                        if (live.isEmpty()) {
+                            val waitLabel = if (localRuntimeState.isThinkingPhase) {
+                                "Анализирую запрос…"
+                            } else {
+                                "Формирую ответ…"
                             }
+                            Text(
+                                text = waitLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = g.textSecondary
+                            )
+                        } else {
+                            KotoRichMessage(
+                                markdown = live,
+                                isStreaming = true,
+                                textColor = g.textPrimary
+                            )
                         }
                     }
                 }
@@ -775,75 +817,85 @@ fun ChatScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // Full-width input row with attach, mic, send
-        KotoGlassCard(
+        // Optical Liquid Glass expandable input capsule
+        LiquidGlassSurface(
             modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 22.dp,
+            cornerRadius = 26.dp,
             strong = true,
-            padding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+            enableBlurLayer = true,
+            padding = PaddingValues(horizontal = KotoSpacing.xs + 2.dp, vertical = KotoSpacing.xs + 2.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Bottom
             ) {
-                IconButton(onClick = onPickAttachment) {
-                    Icon(Icons.Outlined.AttachFile, contentDescription = "Файл", tint = g.textSecondary)
+                IconButton(onClick = onPickAttachment, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.AttachFile, contentDescription = "Файл", tint = g.textSecondary, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = {
-                    if (isListening) vm.voiceEngine.stopListening()
-                    else onRequestMic { vm.voiceEngine.startListening { input = it } }
-                }) {
+                IconButton(
+                    onClick = {
+                        if (isListening) vm.voiceEngine.stopListening()
+                        else onRequestMic { vm.voiceEngine.startListening { input = it } }
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         if (isListening) Icons.Outlined.MicOff else Icons.Outlined.Mic,
                         contentDescription = "Голос",
-                        tint = if (isListening) g.oliveAccent else g.textSecondary
+                        tint = if (isListening) g.textPrimary else g.textSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                OutlinedTextField(
+                LiquidGlassTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = {
-                        Text(
-                            "Сообщение…",
-                            color = g.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = g.textPrimary,
-                        unfocusedTextColor = g.textPrimary
-                    )
+                    placeholder = "Сообщение…",
+                    minLines = 1,
+                    maxLines = 6,
+                    contentPadding = PaddingValues(horizontal = KotoSpacing.xs, vertical = KotoSpacing.sm),
+                    modifier = Modifier.weight(1f)
                 )
-                if (isStreaming || agentSnap.isRunning) {
-                    IconButton(onClick = { vm.stopStreaming() }) {
-                        Icon(Icons.Outlined.StopCircle, contentDescription = "Стоп", tint = g.danger)
-                    }
-                } else {
-                    Surface(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                if (input.isNotBlank() || pendingAttachment != null) {
+                Spacer(Modifier.width(KotoSpacing.xs))
+                val busy = isStreaming || agentSnap.isRunning
+                AnimatedContent(
+                    targetState = busy,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "sendStop"
+                ) { generating ->
+                    if (generating) {
+                        Surface(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable { vm.stopStreaming() },
+                            shape = CircleShape,
+                            color = g.dangerSoft
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.StopCircle, contentDescription = "Стоп", tint = g.danger, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    } else {
+                        val canSend = input.isNotBlank() || pendingAttachment != null
+                        Surface(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = canSend) {
                                     vm.sendMessage(input)
                                     input = ""
-                                }
-                            },
-                        shape = CircleShape,
-                        color = g.buttonPrimaryBg
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = "Отправить",
-                                tint = g.buttonPrimaryFg,
-                                modifier = Modifier.size(18.dp)
-                            )
+                                },
+                            shape = CircleShape,
+                            color = if (canSend) g.buttonPrimaryBg else g.buttonSubtleBg
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = "Отправить",
+                                    tint = if (canSend) g.buttonPrimaryFg else g.textTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -855,85 +907,228 @@ fun ChatScreen(
 @Composable
 fun ProvidersCatalogScreen(
     vm: KotoViewModel,
-    onSelectProvider: (AiProviderType) -> Unit
+    onSelectProvider: (AiProviderType) -> Unit,
+    onOpenLocalModels: () -> Unit = {},
+    onImportGguf: () -> Unit = {}
 ) {
     val g = LocalKotoGlass.current
     val catalog by vm.providerCatalog.collectAsState()
+    val favoriteIds by vm.favoriteModelIds.collectAsState()
+    val storedLocal by vm.localModels.collectAsState()
+    val localRuntime by vm.localRuntimeState.collectAsState()
+
+    var section by remember { mutableStateOf("CLOUD") }
+    var searchQuery by remember { mutableStateOf("") }
+    var filterMode by remember { mutableStateOf("ALL") }
+    var sortMode by remember { mutableStateOf("NAME") }
+
+    val storedById = remember(storedLocal) { storedLocal.associateBy { it.id } }
+
+    val filteredCloud = remember(catalog, searchQuery, filterMode, sortMode, favoriteIds) {
+        val q = searchQuery.trim().lowercase()
+        val base = catalog.filter { item ->
+            when (filterMode) {
+                "FAV" -> favoriteIds.contains("cloud_${item.type.name}")
+                "READY" -> item.configured
+                else -> true
+            }
+        }.filter { item ->
+            q.isEmpty() ||
+                item.type.displayName.lowercase().contains(q) ||
+                item.model.lowercase().contains(q) ||
+                item.type.defaultModelHint.lowercase().contains(q)
+        }
+        when (sortMode) {
+            "FAV" -> base.sortedByDescending { if (favoriteIds.contains("cloud_${it.type.name}")) 1 else 0 }
+            "READY" -> base.sortedByDescending { if (it.isActive) 2 else if (it.configured) 1 else 0 }
+            else -> base.sortedBy { it.type.displayName }
+        }
+    }
+
+    val filteredLocal = remember(searchQuery, filterMode, sortMode, favoriteIds, storedById) {
+        val q = searchQuery.trim().lowercase()
+        val base = LocalModelCatalog.entries.filter { spec ->
+            when (filterMode) {
+                "FAV" -> favoriteIds.contains(spec.id)
+                "READY" -> storedById[spec.id]?.status == "READY"
+                "CODING" -> spec.purpose == ModelPurpose.CODING
+                "COMPACT" -> spec.estimatedRamMb <= 3200L
+                else -> true
+            }
+        }.filter { spec ->
+            q.isEmpty() ||
+                spec.displayName.lowercase().contains(q) ||
+                spec.family.lowercase().contains(q) ||
+                spec.developer.lowercase().contains(q) ||
+                spec.shortNote.lowercase().contains(q)
+        }
+        when (sortMode) {
+            "SIZE" -> base.sortedBy { it.fileSizeBytes }
+            "SPEED" -> base.sortedByDescending { storedById[it.id]?.benchTokPerSec ?: 0.0 }
+            "FAV" -> base.sortedByDescending { if (favoriteIds.contains(it.id)) 1 else 0 }
+            else -> base.sortedBy { it.displayName }
+        }
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = KotoSpacing.lg, end = KotoSpacing.lg, top = KotoSpacing.lg, bottom = dockBottom),
+        verticalArrangement = Arrangement.spacedBy(KotoSpacing.md)
     ) {
         item {
-            Column(modifier = Modifier.padding(bottom = 6.dp)) {
-                Text("Провайдеры ИИ", style = MaterialTheme.typography.headlineMedium, color = g.textPrimary)
-                Text(
-                    "Выберите провайдера для настройки ключа и модели",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = g.textSecondary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Модели ИИ", style = MaterialTheme.typography.headlineMedium, color = g.textPrimary)
+                    Text(
+                        if (section == "CLOUD") "Облачные провайдеры и API-ключи"
+                        else "Офлайн GGUF-модели на устройстве",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = g.textSecondary
+                    )
+                }
+                LiquidGlassDropdown(
+                    label = "",
+                    selectedText = when (sortMode) {
+                        "SIZE" -> "Размер"
+                        "SPEED" -> "Скорость"
+                        "READY" -> "Статус"
+                        "FAV" -> "Избр."
+                        else -> "Имя"
+                    },
+                    options = if (section == "CLOUD") {
+                        listOf("NAME" to "По имени", "READY" to "По статусу", "FAV" to "Избранные")
+                    } else {
+                        listOf("NAME" to "По имени", "SIZE" to "По размеру", "SPEED" to "По скорости", "FAV" to "Избранные")
+                    },
+                    onSelect = { sortMode = it }
                 )
             }
         }
-        items(catalog, key = { it.type.name }) { item ->
-            KotoGlassCard(
+
+        item {
+            KotoSegmentedBar(
+                items = listOf("CLOUD" to "Облако", "LOCAL" to "Локально"),
+                selectedId = section,
+                onSelect = {
+                    section = it
+                    filterMode = "ALL"
+                }
+            )
+        }
+
+        item {
+            LiquidGlassSurface(
                 modifier = Modifier.fillMaxWidth(),
-                strong = item.isActive,
-                onClick = { onSelectProvider(item.type) }
+                cornerRadius = 18.dp,
+                padding = PaddingValues(KotoSpacing.xs)
             ) {
+                LiquidGlassTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Поиск модели или провайдера…",
+                    singleLine = true,
+                    maxLines = 1,
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Search, contentDescription = null, tint = g.textTertiary, modifier = Modifier.size(18.dp))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        item {
+            val filters = if (section == "CLOUD") {
+                listOf("ALL" to "Все", "FAV" to "★", "READY" to "Подкл.")
+            } else {
+                listOf("ALL" to "Все", "FAV" to "★", "READY" to "Готовые", "COMPACT" to "Лёгкие", "CODING" to "Код")
+            }
+            KotoSegmentedBar(
+                items = filters,
+                selectedId = filterMode,
+                onSelect = { filterMode = it }
+            )
+        }
+
+        if (section == "LOCAL") {
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(KotoSpacing.sm)
                 ) {
-                    Surface(
-                        modifier = Modifier.size(44.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (item.isActive) g.buttonPrimaryBg else g.buttonSubtleBg
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = item.type.shortCode,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (item.isActive) g.buttonPrimaryFg else g.textPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.type.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = g.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = item.model.ifBlank { item.type.defaultModelHint },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = g.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        KotoStatusIndicator(
-                            label = when {
-                                item.isActive && item.configured -> "Активен · ключ сохранён"
-                                item.configured -> "Подключён"
-                                else -> "Не настроен"
-                            },
-                            active = item.configured
-                        )
-                    }
-                    Icon(
-                        Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = g.textTertiary
+                    KotoPrimaryButton(
+                        text = "Менеджер llama.cpp",
+                        icon = Icons.Outlined.Memory,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenLocalModels
+                    )
+                    KotoSecondaryButton(
+                        text = "Импорт .gguf",
+                        icon = Icons.Outlined.FileUpload,
+                        onClick = onImportGguf
                     )
                 }
+            }
+            items(filteredLocal, key = { it.id }) { spec ->
+                val stored = storedById[spec.id]
+                val isLoaded = localRuntime.loadedModelId == spec.id
+                val isReady = stored?.status == "READY"
+                ModelCard(
+                    data = ModelCardData(
+                        id = spec.id,
+                        title = spec.displayName,
+                        subtitle = "${spec.family} · ${spec.developer} · ${spec.license}",
+                        description = spec.shortNote,
+                        brandKey = ModelBrandIconResolver.resolveKeyForLocalModel(spec.family, spec.developer, spec.displayName),
+                        paramsLabel = spec.paramCountLabel,
+                        quantizationLabel = spec.quantization,
+                        fileSizeLabel = LocalModelCatalog.formatSize(spec.fileSizeBytes),
+                        ramEstimateLabel = "~${String.format(Locale.US, "%.1f", spec.estimatedRamMb / 1024f)} ГБ RAM",
+                        measuredTokPerSec = stored?.benchTokPerSec ?: 0.0,
+                        supportsVision = spec.supportsVision,
+                        supportsTools = spec.purpose == ModelPurpose.CODING || spec.purpose == ModelPurpose.GENERAL,
+                        statusBadge = when {
+                            isLoaded -> "Активна"
+                            isReady -> "Готова"
+                            else -> "GGUF"
+                        },
+                        statusIsActive = isLoaded || isReady,
+                        isFavorite = favoriteIds.contains(spec.id),
+                        isHighlighted = isLoaded
+                    ),
+                    onToggleFavorite = { vm.toggleFavoriteModel(spec.id) },
+                    onClick = onOpenLocalModels
+                )
+            }
+        } else {
+            items(filteredCloud, key = { it.type.name }) { item ->
+                val favKey = "cloud_${item.type.name}"
+                ModelCard(
+                    data = ModelCardData(
+                        id = favKey,
+                        title = item.type.displayName,
+                        subtitle = item.model.ifBlank { item.type.defaultModelHint },
+                        brandKey = ModelBrandIconResolver.resolveKeyForProvider(item.type),
+                        supportsVision = item.type in setOf(AiProviderType.OPENAI, AiProviderType.GEMINI, AiProviderType.ANTHROPIC, AiProviderType.OPENROUTER, AiProviderType.XAI, AiProviderType.QWEN),
+                        supportsTools = item.type != AiProviderType.CUSTOM,
+                        statusBadge = when {
+                            item.isActive && item.configured -> "Активен"
+                            item.configured -> "Подключён"
+                            else -> "Не настроен"
+                        },
+                        statusIsActive = item.isActive || item.configured,
+                        isFavorite = favoriteIds.contains(favKey),
+                        isHighlighted = item.isActive
+                    ),
+                    onToggleFavorite = { vm.toggleFavoriteModel(favKey) },
+                    onClick = { onSelectProvider(item.type) }
+                )
             }
         }
     }
@@ -967,16 +1162,25 @@ fun ProviderDetailScreen(
         KeystoreVault.maskKey(vm.vault.getApiKey(provider))
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = KotoSpacing.lg, end = KotoSpacing.lg, top = KotoSpacing.md, bottom = dockBottom),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KotoSpacing.sm)) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Назад", tint = g.textPrimary)
                 }
+                ModelBrandGlassContainer(
+                    brandKey = ModelBrandIconResolver.resolveKeyForProvider(provider),
+                    contentDescription = provider.displayName,
+                    size = 42.dp,
+                    active = true
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(provider.displayName, style = MaterialTheme.typography.headlineMedium, color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("Ключ шифруется в Android Keystore", style = MaterialTheme.typography.labelSmall, color = g.textSecondary)
@@ -1141,9 +1345,12 @@ fun WorkspaceScreen(
         )
         Spacer(Modifier.height(12.dp))
 
+        val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 112.dp),
+            contentPadding = PaddingValues(bottom = dockBottom),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (section) {
@@ -1356,6 +1563,7 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
     val overlay by vm.overlaySettings.collectAsState()
     val voice by vm.voiceSettings.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
+    val glassSettings by vm.liquidGlassSettings.collectAsState()
     val privacy by vm.privacySettings.collectAsState()
     val localAi by vm.localAiSettings.collectAsState()
     val entries by vm.memoryEntries.collectAsState()
@@ -1364,10 +1572,13 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
     var value by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = KotoSpacing.lg, end = KotoSpacing.lg, top = KotoSpacing.lg, bottom = dockBottom),
+        verticalArrangement = Arrangement.spacedBy(KotoSpacing.md)
     ) {
         item {
             Text("Настройки и память", style = MaterialTheme.typography.headlineMedium, color = g.textPrimary)
@@ -1382,6 +1593,37 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
                     selectedId = themeMode.name,
                     onSelect = { name -> vm.setThemeMode(AppThemeMode.valueOf(name)) }
                 )
+            }
+        }
+
+        item {
+            KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Text("Стекло Liquid Glass", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                Spacer(Modifier.height(8.dp))
+                Text("Интенсивность размытия: ${(glassSettings.blurIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.blurIntensity,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(blurIntensity = it)) },
+                    valueRange = 0f..1f
+                )
+                Text("Прозрачность панелей: ${(glassSettings.glassOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.glassOpacity,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(glassOpacity = it)) },
+                    valueRange = 0.2f..1f
+                )
+                Text("Интенсивность бликов: ${(glassSettings.specularIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.specularIntensity,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(specularIntensity = it)) },
+                    valueRange = 0f..1f
+                )
+                SettingToggleRow("Плавные анимации", glassSettings.animationsEnabled) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(animationsEnabled = it))
+                }
+                SettingToggleRow("Экономия батареи (без размытия)", glassSettings.batterySaverEffects) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(batterySaverEffects = it))
+                }
             }
         }
 
@@ -1606,13 +1848,9 @@ private fun SettingToggleRow(
             color = g.textPrimary,
             modifier = Modifier.weight(1f)
         )
-        Switch(
+        LiquidGlassSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = g.oliveAccent
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }

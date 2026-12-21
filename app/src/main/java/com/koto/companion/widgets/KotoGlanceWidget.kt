@@ -317,6 +317,8 @@ private fun KotoGlassWidgetBody(
                     WidgetTemplate.COUNTDOWN -> CountdownContent(spec, palette)
                     WidgetTemplate.PROGRESS -> ProgressContent(spec, palette)
                     WidgetTemplate.WEATHER -> WeatherContent(spec, palette)
+                    WidgetTemplate.CLOCK -> ClockContent(palette)
+                    WidgetTemplate.QUICK_LAUNCH -> QuickLaunchContent(palette)
                     WidgetTemplate.NOTE -> NoteContent(spec, palette)
                     WidgetTemplate.LOCAL_MODEL -> LocalModelStatusContent(localRuntimeState, deviceSnapshot, palette)
                     WidgetTemplate.AGENT_STATUS -> AgentStatusContent(agentSnapshot, spec, palette)
@@ -701,6 +703,77 @@ private fun WeatherContent(spec: WidgetSpec, palette: KotoGlassPalette) {
                 style = TextStyle(
                     color = ColorProvider(Color(palette.secondaryTextArgb.toInt())),
                     fontSize = 10.sp
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClockContent(palette: KotoGlassPalette) {
+    val now = java.util.Date()
+    val timeFmt = SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru"))
+    val dateFmt = SimpleDateFormat("EEEE, d MMMM", Locale.forLanguageTag("ru"))
+    Column(
+        modifier = GlanceModifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = timeFmt.format(now),
+            style = TextStyle(
+                color = ColorProvider(Color(palette.primaryTextArgb.toInt())),
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold
+            )
+        )
+        Text(
+            text = dateFmt.format(now).replaceFirstChar { it.uppercase() },
+            maxLines = 1,
+            style = TextStyle(
+                color = ColorProvider(Color(palette.secondaryTextArgb.toInt())),
+                fontSize = 11.sp
+            )
+        )
+    }
+}
+
+@Composable
+private fun QuickLaunchContent(palette: KotoGlassPalette) {
+    Row(modifier = GlanceModifier.fillMaxWidth()) {
+        Box(
+            modifier = GlanceModifier
+                .defaultWeight()
+                .cornerRadius(12.dp)
+                .background(ColorProvider(Color(palette.accentArgb.toInt())))
+                .padding(vertical = 8.dp, horizontal = 10.dp)
+                .clickable(actionStartActivity<MainActivity>()),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Чат Koto",
+                style = TextStyle(
+                    color = ColorProvider(Color(palette.accentTextArgb.toInt())),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
+        Spacer(modifier = GlanceModifier.width(8.dp))
+        Box(
+            modifier = GlanceModifier
+                .defaultWeight()
+                .cornerRadius(12.dp)
+                .background(ColorProvider(Color(palette.subtleChipArgb.toInt())))
+                .padding(vertical = 8.dp, horizontal = 10.dp)
+                .clickable(actionStartActivity<MainActivity>()),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Открыть",
+                style = TextStyle(
+                    color = ColorProvider(Color(palette.primaryTextArgb.toInt())),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
             )
         }

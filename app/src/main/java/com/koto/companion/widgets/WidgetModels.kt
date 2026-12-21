@@ -31,6 +31,8 @@ enum class WidgetTemplate(val label: String, val shortHint: String) {
     CALENDAR("Календарь", "Недельная лента и события"),
     HABITS("Привычки", "Трекер серий и выполнений"),
     WEATHER("Погода", "Температура и прогноз на день"),
+    CLOCK("Часы", "Время, дата и день недели"),
+    QUICK_LAUNCH("Быстрый запуск", "Открыть Koto, чат или модели"),
     LOCAL_MODEL("Локальный ИИ", "Статус модели, RAM, температура и tok/s"),
     AGENT_STATUS("Монитор агента", "Прогресс выполнения активной задачи")
 }
@@ -213,10 +215,10 @@ object KotoGlassTokens {
         val primaryText: Long = if (useLightText) 0xFFF3F5F8L else 0xFF15191FL
         val secondaryText: Long = if (useLightText) 0xFFB8C0CCL else 0xFF4F5967L
         val accent: Long = when (norm.tint) {
-            WidgetTint.SLATE_MIST -> if (useLightText) 0xFF9BB4CCL else 0xFF3E5A75L
-            else -> if (useLightText) 0xFF9BAA82L else 0xFF5D6C45L
+            WidgetTint.SLATE_MIST -> if (useLightText) 0xFFDCE2E8L else 0xFF28313CL
+            else -> if (useLightText) 0xFFF6F8FAL else 0xFF14171CL
         }
-        val accentText: Long = if (useLightText) 0xFF131710L else 0xFFFFFFFFL
+        val accentText: Long = if (useLightText) 0xFF08090BL else 0xFFFFFFFFL
         val track: Long = if (useLightText) 0x2EFFFFFFL else 0x22171B22L
 
         return KotoGlassPalette(
@@ -355,7 +357,8 @@ object WidgetSpecParser {
         WidgetTemplate.CALENDAR, WidgetTemplate.NOTE -> WidgetTint.MILKY_WHITE
         WidgetTemplate.COUNTDOWN, WidgetTemplate.TIMER, WidgetTemplate.AGENT_STATUS -> WidgetTint.SLATE_MIST
         WidgetTemplate.HABITS, WidgetTemplate.PROGRESS -> WidgetTint.OLIVE_MIST
-        WidgetTemplate.SCHEDULE, WidgetTemplate.WEATHER -> WidgetTint.FROST_SILVER
+        WidgetTemplate.SCHEDULE, WidgetTemplate.WEATHER, WidgetTemplate.CLOCK -> WidgetTint.FROST_SILVER
+        WidgetTemplate.QUICK_LAUNCH -> WidgetTint.GRAPHITE
     }
 
     /**
@@ -368,6 +371,8 @@ object WidgetSpecParser {
         val template = when {
             listOf("локальн", "llama", "gguf", "tok/s", "нейросеть на телефон").any { lower.contains(it) } -> WidgetTemplate.LOCAL_MODEL
             listOf("агент", "поручени", "монитор задач", "agent status").any { lower.contains(it) } -> WidgetTemplate.AGENT_STATUS
+            listOf("часы", "время", "clock", "time").any { lower.contains(it) } -> WidgetTemplate.CLOCK
+            listOf("быстрый запуск", "открыть koto", "quick launch", "ярлык").any { lower.contains(it) } -> WidgetTemplate.QUICK_LAUNCH
             listOf("погод", "weather", "температ").any { lower.contains(it) } -> WidgetTemplate.WEATHER
             listOf("привыч", "habit", "трекер").any { lower.contains(it) } -> WidgetTemplate.HABITS
             listOf("расписан", "урок", "пар", "schedule", "lesson").any { lower.contains(it) } -> WidgetTemplate.SCHEDULE
@@ -437,6 +442,8 @@ object WidgetSpecParser {
                 WidgetTemplate.HABITS -> "Серия привычек"
                 WidgetTemplate.SCHEDULE -> "Сегодня"
                 WidgetTemplate.CALENDAR -> "Ближайшие события"
+                WidgetTemplate.CLOCK -> "Локальное время"
+                WidgetTemplate.QUICK_LAUNCH -> "Чат, модели и проекты"
                 else -> "Koto Glass"
             },
             template = template,

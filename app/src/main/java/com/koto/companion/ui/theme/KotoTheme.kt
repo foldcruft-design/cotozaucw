@@ -1,5 +1,6 @@
 package com.koto.companion.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -9,28 +10,68 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.koto.companion.domain.model.AppThemeMode
+import com.koto.companion.domain.model.LiquidGlassSettings
 
 /**
- * Custom Glassmorphism design tokens.
- * Strictly graphite, brushed silver, milky-white, and subtle olive accent matching Koto's eyes.
- * Zero purple hues anywhere in light or dark themes.
+ * Unified Koto spacing scale: 4, 8, 12, 16, 24, 32 dp.
  */
+object KotoSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+    val xxl = 32.dp
+}
+
+/**
+ * Koto Liquid Glass optical color tokens.
+ * Built strictly around:
+ * - OLED Black:    #08090B
+ * - Deep Graphite: #14171C
+ * - Frost Silver:  #DCE2E8
+ * - Crystal White: #F6F8FA
+ * - Mist Gray:     #A8B1BC
+ * Zero purple or muddy-green accents anywhere.
+ */
+object KotoColors {
+    val OledBlack = Color(0xFF08090B)
+    val DeepGraphite = Color(0xFF14171C)
+    val FrostSilver = Color(0xFFDCE2E8)
+    val CrystalWhite = Color(0xFFF6F8FA)
+    val MistGray = Color(0xFFA8B1BC)
+    val SlateShadow = Color(0xFF0C0E12)
+    val SteelMid = Color(0xFF5D6673)
+    val SteelLight = Color(0xFF838E9C)
+    val SemanticDangerLight = Color(0xFFC24141)
+    val SemanticDangerDark = Color(0xFFE07676)
+}
+
 data class KotoGlassPalette(
     val isDark: Boolean,
+    val isAmoled: Boolean = false,
     val bgTop: Color,
     val bgBottom: Color,
     val ambientGlow: Color,
+    val ambientOrbPrimary: Color,
+    val ambientOrbSecondary: Color,
     val glassSurface: Color,
     val glassSurfaceStrong: Color,
     val glassHighlight: Color,
+    val glassRefractionTop: Color,
+    val glassRefractionBottom: Color,
     val glassBorder: Color,
+    val glassBorderStrong: Color,
     val divider: Color,
     val textPrimary: Color,
     val textSecondary: Color,
@@ -39,6 +80,7 @@ data class KotoGlassPalette(
     val buttonPrimaryFg: Color,
     val buttonSubtleBg: Color,
     val buttonSubtleFg: Color,
+    /** Neutral crystal/silver accent (retained property name for source compatibility, zero green). */
     val oliveAccent: Color,
     val oliveSoft: Color,
     val danger: Color,
@@ -47,78 +89,134 @@ data class KotoGlassPalette(
 
 private val LightPalette = KotoGlassPalette(
     isDark = false,
-    bgTop = Color(0xFFFAFBFD),
-    bgBottom = Color(0xFFE7EBEF),
-    ambientGlow = Color(0x36FFFFFF),
-    glassSurface = Color(0xC2FFFFFF),
-    glassSurfaceStrong = Color(0xEBFFFFFF),
-    glassHighlight = Color(0xE0FFFFFF),
-    glassBorder = Color(0x1C171A1F),
-    divider = Color(0x12171A1F),
-    textPrimary = Color(0xFF14171C),
-    textSecondary = Color(0xFF525A66),
-    textTertiary = Color(0xFF7B8390),
-    buttonPrimaryBg = Color(0xFF181C22),
-    buttonPrimaryFg = Color(0xFFFAFBFD),
-    buttonSubtleBg = Color(0x12171A1F),
-    buttonSubtleFg = Color(0xFF1E232B),
-    oliveAccent = Color(0xFF66744E),
-    oliveSoft = Color(0x1E66744E),
-    danger = Color(0xFFB33E3E),
-    dangerSoft = Color(0x18B33E3E)
+    isAmoled = false,
+    bgTop = KotoColors.CrystalWhite,
+    bgBottom = KotoColors.FrostSilver,
+    ambientGlow = Color(0x88FFFFFF),
+    ambientOrbPrimary = Color(0x66FFFFFF),
+    ambientOrbSecondary = Color(0x4DA8B1BC),
+    glassSurface = Color(0xA6F6F8FA),
+    glassSurfaceStrong = Color(0xD9FFFFFF),
+    glassHighlight = Color(0xE8FFFFFF),
+    glassRefractionTop = Color(0x70FFFFFF),
+    glassRefractionBottom = Color(0x18DCE2E8),
+    glassBorder = Color(0x2214171C),
+    glassBorderStrong = Color(0x3814171C),
+    divider = Color(0x1414171C),
+    textPrimary = KotoColors.DeepGraphite,
+    textSecondary = Color(0xFF4A5360),
+    textTertiary = Color(0xFF6E7785),
+    buttonPrimaryBg = KotoColors.DeepGraphite,
+    buttonPrimaryFg = KotoColors.CrystalWhite,
+    buttonSubtleBg = Color(0x1614171C),
+    buttonSubtleFg = KotoColors.DeepGraphite,
+    oliveAccent = KotoColors.DeepGraphite,
+    oliveSoft = Color(0x1414171C),
+    danger = KotoColors.SemanticDangerLight,
+    dangerSoft = Color(0x18C24141)
 )
 
 private val DarkPalette = KotoGlassPalette(
     isDark = true,
-    bgTop = Color(0xFF1A1E24),
-    bgBottom = Color(0xFF0E1115),
-    ambientGlow = Color(0x22464F5C),
-    glassSurface = Color(0xA621262E),
-    glassSurfaceStrong = Color(0xD9262C35),
-    glassHighlight = Color(0x22FFFFFF),
-    glassBorder = Color(0x26FFFFFF),
-    divider = Color(0x16FFFFFF),
-    textPrimary = Color(0xFFF3F5F8),
-    textSecondary = Color(0xFFA6B0BD),
-    textTertiary = Color(0xFF788291),
-    buttonPrimaryBg = Color(0xFFF0F3F6),
-    buttonPrimaryFg = Color(0xFF13161B),
-    buttonSubtleBg = Color(0x1FFFFFFF),
-    buttonSubtleFg = Color(0xFFE5E9EE),
-    oliveAccent = Color(0xFF9BAA82),
-    oliveSoft = Color(0x249BAA82),
-    danger = Color(0xFFE07676),
+    isAmoled = false,
+    bgTop = Color(0xFF1A1E25),
+    bgBottom = KotoColors.DeepGraphite,
+    ambientGlow = Color(0x30DCE2E8),
+    ambientOrbPrimary = Color(0x24DCE2E8),
+    ambientOrbSecondary = Color(0x1EA8B1BC),
+    glassSurface = Color(0x8F1C2028),
+    glassSurfaceStrong = Color(0xC220252E),
+    glassHighlight = Color(0x36FFFFFF),
+    glassRefractionTop = Color(0x24FFFFFF),
+    glassRefractionBottom = Color(0x0808090B),
+    glassBorder = Color(0x24DCE2E8),
+    glassBorderStrong = Color(0x3CDCE2E8),
+    divider = Color(0x18DCE2E8),
+    textPrimary = KotoColors.CrystalWhite,
+    textSecondary = KotoColors.MistGray,
+    textTertiary = Color(0xFF7E8794),
+    buttonPrimaryBg = KotoColors.CrystalWhite,
+    buttonPrimaryFg = KotoColors.OledBlack,
+    buttonSubtleBg = Color(0x1CDCE2E8),
+    buttonSubtleFg = KotoColors.FrostSilver,
+    oliveAccent = KotoColors.FrostSilver,
+    oliveSoft = Color(0x20DCE2E8),
+    danger = KotoColors.SemanticDangerDark,
+    dangerSoft = Color(0x22E07676)
+)
+
+private val AmoledPalette = KotoGlassPalette(
+    isDark = true,
+    isAmoled = true,
+    bgTop = KotoColors.OledBlack,
+    bgBottom = Color(0xFF000000),
+    ambientGlow = Color(0x1ADCE2E8),
+    ambientOrbPrimary = Color(0x18DCE2E8),
+    ambientOrbSecondary = Color(0x12A8B1BC),
+    glassSurface = Color(0x80101318),
+    glassSurfaceStrong = Color(0xB814171C),
+    glassHighlight = Color(0x30FFFFFF),
+    glassRefractionTop = Color(0x1EFFFFFF),
+    glassRefractionBottom = Color(0x06000000),
+    glassBorder = Color(0x28DCE2E8),
+    glassBorderStrong = Color(0x42FFFFFF),
+    divider = Color(0x18DCE2E8),
+    textPrimary = KotoColors.CrystalWhite,
+    textSecondary = KotoColors.MistGray,
+    textTertiary = Color(0xFF737C89),
+    buttonPrimaryBg = KotoColors.CrystalWhite,
+    buttonPrimaryFg = KotoColors.OledBlack,
+    buttonSubtleBg = Color(0x1ADCE2E8),
+    buttonSubtleFg = KotoColors.FrostSilver,
+    oliveAccent = KotoColors.FrostSilver,
+    oliveSoft = Color(0x22DCE2E8),
+    danger = KotoColors.SemanticDangerDark,
     dangerSoft = Color(0x22E07676)
 )
 
 val LocalKotoGlass = staticCompositionLocalOf { LightPalette }
+val LocalLiquidGlassSettings = staticCompositionLocalOf { LiquidGlassSettings() }
 
 private val LightM3 = lightColorScheme(
-    primary = Color(0xFF181C22),
-    onPrimary = Color(0xFFFAFBFD),
-    secondary = Color(0xFF66744E),
+    primary = KotoColors.DeepGraphite,
+    onPrimary = KotoColors.CrystalWhite,
+    secondary = KotoColors.SteelMid,
     onSecondary = Color.White,
-    background = Color(0xFFF3F5F8),
-    onBackground = Color(0xFF14171C),
-    surface = Color(0xFFFAFBFD),
-    onSurface = Color(0xFF14171C),
-    surfaceVariant = Color(0xFFE7EBEF),
-    onSurfaceVariant = Color(0xFF525A66),
-    outline = Color(0xFFD0D6DE)
+    background = KotoColors.CrystalWhite,
+    onBackground = KotoColors.DeepGraphite,
+    surface = KotoColors.CrystalWhite,
+    onSurface = KotoColors.DeepGraphite,
+    surfaceVariant = KotoColors.FrostSilver,
+    onSurfaceVariant = Color(0xFF4A5360),
+    outline = Color(0xFFC5CDD7)
 )
 
 private val DarkM3 = darkColorScheme(
-    primary = Color(0xFFF0F3F6),
-    onPrimary = Color(0xFF13161B),
-    secondary = Color(0xFF9BAA82),
-    onSecondary = Color(0xFF14180F),
-    background = Color(0xFF101317),
-    onBackground = Color(0xFFF3F5F8),
-    surface = Color(0xFF1B2027),
-    onSurface = Color(0xFFF3F5F8),
-    surfaceVariant = Color(0xFF252B34),
-    onSurfaceVariant = Color(0xFFA6B0BD),
+    primary = KotoColors.CrystalWhite,
+    onPrimary = KotoColors.OledBlack,
+    secondary = KotoColors.MistGray,
+    onSecondary = KotoColors.OledBlack,
+    background = KotoColors.DeepGraphite,
+    onBackground = KotoColors.CrystalWhite,
+    surface = Color(0xFF1A1E24),
+    onSurface = KotoColors.CrystalWhite,
+    surfaceVariant = Color(0xFF232831),
+    onSurfaceVariant = KotoColors.MistGray,
     outline = Color(0xFF39414C)
+)
+
+private val AmoledM3 = darkColorScheme(
+    primary = KotoColors.CrystalWhite,
+    onPrimary = KotoColors.OledBlack,
+    secondary = KotoColors.MistGray,
+    onSecondary = KotoColors.OledBlack,
+    background = KotoColors.OledBlack,
+    onBackground = KotoColors.CrystalWhite,
+    surface = KotoColors.DeepGraphite,
+    onSurface = KotoColors.CrystalWhite,
+    surfaceVariant = Color(0xFF1B1F26),
+    onSurfaceVariant = KotoColors.MistGray,
+    outline = Color(0xFF2E343E)
 )
 
 private val KotoType = Typography(
@@ -141,16 +239,39 @@ private val KotoShapes = Shapes(
 @Composable
 fun KotoTheme(
     mode: AppThemeMode = AppThemeMode.SYSTEM,
+    glassSettings: LiquidGlassSettings = LiquidGlassSettings(),
     content: @Composable () -> Unit
 ) {
-    val isDark = when (mode) {
-        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK -> true
+    val systemDark = isSystemInDarkTheme()
+    val palette = when (mode) {
+        AppThemeMode.SYSTEM -> if (systemDark) DarkPalette else LightPalette
+        AppThemeMode.LIGHT -> LightPalette
+        AppThemeMode.DARK -> DarkPalette
+        AppThemeMode.AMOLED -> AmoledPalette
     }
-    CompositionLocalProvider(LocalKotoGlass provides if (isDark) DarkPalette else LightPalette) {
+    val scheme = when (mode) {
+        AppThemeMode.SYSTEM -> if (systemDark) DarkM3 else LightM3
+        AppThemeMode.LIGHT -> LightM3
+        AppThemeMode.DARK -> DarkM3
+        AppThemeMode.AMOLED -> AmoledM3
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !palette.isDark
+            controller.isAppearanceLightNavigationBars = !palette.isDark
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalKotoGlass provides palette,
+        LocalLiquidGlassSettings provides glassSettings.normalized()
+    ) {
         MaterialTheme(
-            colorScheme = if (isDark) DarkM3 else LightM3,
+            colorScheme = scheme,
             typography = KotoType,
             shapes = KotoShapes,
             content = content

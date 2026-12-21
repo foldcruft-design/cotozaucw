@@ -1,10 +1,17 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 5922291,
-  "fileCount": 108,
+  "sizeBytes": 5953511,
+  "fileCount": 129,
   "sha256": "80c2c2ef65d93e5e3493cba53e7fcf5e1b33900449a2e7922804c9b05ee8ab16",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
-  "gradlewMode": "0o755"
+  "gradlewMode": "0o755",
+  "archiveName": "koto-android-companion.zip",
+  "downloadPath": "/downloads/koto-android-companion.zip",
+  "kotlinFileCount": 61,
+  "cppFileCount": 1,
+  "brandIconDrawables": 17,
+  "designSystem": "Koto Liquid Glass (monochrome)",
+  "updatedAt": "2026-12-21T15:46:09Z"
 }

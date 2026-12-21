@@ -282,10 +282,10 @@ private fun buildInlineAnnotated(
                             fontStyle = FontStyle.Italic,
                             fontWeight = FontWeight.Medium,
                             color = if (isUserBubble) baseColor else palette.textPrimary,
-                            background = if (isUserBubble) Color.Transparent else palette.oliveSoft.copy(alpha = 0.45f)
+                            background = Color.Transparent
                         )
                     ) {
-                        append(" $pretty ")
+                        append(pretty)
                     }
                 }
                 is InlineSpan.Link -> withStyle(
@@ -319,8 +319,8 @@ private fun CodeBlockCard(
     }
 
     val tokens = remember(code, language) { SyntaxHighlighter.tokenize(code, language) }
-    val bgColor = if (palette.isDark) Color(0xFF0E1217) else Color(0xFFF1F3F6)
-    val headerBg = if (palette.isDark) Color(0xFF171C23) else Color(0xFFE5E9EE)
+    val bgColor = if (palette.isDark) Color(0xCC0D1015) else Color(0xDCEEF2F6)
+    val headerBg = if (palette.isDark) Color(0xFF161A21) else Color(0xFFE3E8EE)
 
     Column(
         modifier = Modifier
@@ -380,13 +380,13 @@ private fun CodeBlockCard(
                 buildAnnotatedString {
                     tokens.forEach { tok ->
                         val color = when (tok.kind) {
-                            CodeTokenKind.KEYWORD -> if (palette.isDark) Color(0xFFB5C794) else Color(0xFF4F5D3A)
-                            CodeTokenKind.STRING -> if (palette.isDark) Color(0xFFD9C7A3) else Color(0xFF6B5B3E)
-                            CodeTokenKind.NUMBER -> if (palette.isDark) Color(0xFFC6D4E1) else Color(0xFF394B5C)
-                            CodeTokenKind.COMMENT -> if (palette.isDark) Color(0xFF6E7784) else Color(0xFF7B8390)
-                            CodeTokenKind.TYPE -> if (palette.isDark) Color(0xFFE5EAF0) else Color(0xFF1F2730)
-                            CodeTokenKind.ANNOTATION -> if (palette.isDark) Color(0xFF9BAA82) else Color(0xFF66744E)
-                            CodeTokenKind.PLAIN -> if (palette.isDark) Color(0xFFD6DCE4) else Color(0xFF20252C)
+                            CodeTokenKind.KEYWORD -> if (palette.isDark) Color(0xFFF6F8FA) else Color(0xFF08090B)
+                            CodeTokenKind.STRING -> if (palette.isDark) Color(0xFFC2CBD6) else Color(0xFF3E4754)
+                            CodeTokenKind.NUMBER -> if (palette.isDark) Color(0xFFDCE2E8) else Color(0xFF28313D)
+                            CodeTokenKind.COMMENT -> if (palette.isDark) Color(0xFF707987) else Color(0xFF788290)
+                            CodeTokenKind.TYPE -> if (palette.isDark) Color(0xFFEAF0F6) else Color(0xFF14171C)
+                            CodeTokenKind.ANNOTATION -> if (palette.isDark) Color(0xFFA8B1BC) else Color(0xFF56606E)
+                            CodeTokenKind.PLAIN -> if (palette.isDark) Color(0xFFD4DBE3) else Color(0xFF222831)
                         }
                         val weight = if (tok.kind == CodeTokenKind.KEYWORD) FontWeight.SemiBold else FontWeight.Normal
                         val style = if (tok.kind == CodeTokenKind.COMMENT) FontStyle.Italic else FontStyle.Normal
@@ -468,7 +468,7 @@ private fun MathBlockCard(
     palette: KotoGlassPalette
 ) {
     val node = remember(latex) { LatexAstParser.parse(latex) }
-    val bgColor = if (palette.isDark) Color(0xFF151A20) else Color(0xFFF4F6F8)
+    val bgColor = if (palette.isDark) Color(0x5214171C) else Color(0x70F6F8FA)
 
     Box(
         modifier = Modifier

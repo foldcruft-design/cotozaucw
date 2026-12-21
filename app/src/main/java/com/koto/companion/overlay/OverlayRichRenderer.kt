@@ -54,7 +54,7 @@ object OverlayRichRenderer {
             setPadding((10 * density).toInt(), (7 * density).toInt(), (10 * density).toInt(), (7 * density).toInt())
         }
         val fg = if (isUser) 0xFF14181DL.toInt() else 0xFFF2F4F7L.toInt()
-        val accent = if (isUser) 0xFF4F5D3AL.toInt() else 0xFF9BAA82L.toInt()
+        val accent = if (isUser) 0xFF14171CL.toInt() else 0xFFDCE2E8L.toInt()
         val blocks = RichMarkdownParser.parseBlocks(markdown, isStreaming = isStreaming)
 
         if (blocks.isEmpty()) {
@@ -253,7 +253,7 @@ object OverlayRichRenderer {
         })
         header.addView(TextView(context).apply {
             text = "Копировать"
-            setTextColor(0xFF9BAA82L.toInt())
+            setTextColor(0xFFDCE2E8L.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             setOnClickListener {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -268,12 +268,12 @@ object OverlayRichRenderer {
             val st = ssb.length
             ssb.append(tok.text)
             val color = when (tok.kind) {
-                CodeTokenKind.KEYWORD -> 0xFFB5C794L.toInt()
-                CodeTokenKind.STRING -> 0xFFD9C7A3L.toInt()
-                CodeTokenKind.NUMBER -> 0xFFC6D4E1L.toInt()
-                CodeTokenKind.COMMENT -> 0xFF6E7784L.toInt()
+                CodeTokenKind.KEYWORD -> 0xFFF6F8FAL.toInt()
+                CodeTokenKind.STRING -> 0xFFC5CDD6L.toInt()
+                CodeTokenKind.NUMBER -> 0xFFDCE2E8L.toInt()
+                CodeTokenKind.COMMENT -> 0xFF757F8CL.toInt()
                 CodeTokenKind.TYPE -> 0xFFE5EAF0L.toInt()
-                CodeTokenKind.ANNOTATION -> 0xFF9BAA82L.toInt()
+                CodeTokenKind.ANNOTATION -> 0xFFA8B1BCL.toInt()
                 CodeTokenKind.PLAIN -> 0xFFD6DCE4L.toInt()
             }
             ssb.setSpan(ForegroundColorSpan(color), st, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -344,7 +344,7 @@ object OverlayRichRenderer {
         }
         box.addView(TextView(context).apply {
             text = "${spec.title} · y = ${spec.expression}"
-            setTextColor(0xFF9BAA82L.toInt())
+            setTextColor(0xFFDCE2E8L.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         })
         box.addView(MiniPlotView(context, spec).apply {
@@ -371,7 +371,7 @@ object OverlayRichRenderer {
             strokeWidth = 2f
         }
         private val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF9BAA82L.toInt()
+            color = 0xFFDCE2E8L.toInt()
             style = Paint.Style.STROKE
             strokeWidth = 3f
             strokeCap = Paint.Cap.ROUND

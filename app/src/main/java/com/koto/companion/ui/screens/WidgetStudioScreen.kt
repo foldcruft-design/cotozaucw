@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,10 +67,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.koto.companion.R
+import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoPrimaryButton
 import com.koto.companion.ui.components.KotoSecondaryButton
 import com.koto.companion.ui.components.KotoSegmentedBar
+import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
 import com.koto.companion.widgets.KotoGlassTokens
@@ -103,10 +108,13 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
         )
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().imePadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = KotoSpacing.lg, end = KotoSpacing.lg, top = KotoSpacing.lg, bottom = dockBottom),
+        verticalArrangement = Arrangement.spacedBy(KotoSpacing.md)
     ) {
         item {
             Row(
@@ -168,7 +176,7 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (selected) g.oliveAccent else g.buttonSubtleBg)
+                                .background(if (selected) g.buttonPrimaryBg else g.buttonSubtleBg)
                                 .clickable {
                                     draft = draft.copy(
                                         template = tpl,
@@ -180,7 +188,7 @@ fun WidgetStudioScreen(vm: KotoViewModel) {
                         ) {
                             Text(
                                 tpl.label,
-                                color = if (selected) Color.White else g.textPrimary,
+                                color = if (selected) g.buttonPrimaryFg else g.textPrimary,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -631,6 +639,39 @@ private fun KotoGlassWidgetPreviewCard(
                         Text(spec.weatherCondition.ifBlank { "Нажмите обновить" }, color = secondary, fontSize = 12.sp)
                         if (spec.weatherHighC != null && spec.weatherLowC != null) {
                             Text("Макс ${spec.weatherHighC}° · Мин ${spec.weatherLowC}°", color = secondary, fontSize = 11.sp)
+                        }
+                    }
+                }
+                WidgetTemplate.CLOCK -> {
+                    val now = java.util.Date()
+                    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.forLanguageTag("ru")) }
+                    val dateFmt = remember { SimpleDateFormat("EEEE, d MMMM", Locale.forLanguageTag("ru")) }
+                    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(timeFmt.format(now), color = primary, fontSize = 38.sp, fontWeight = FontWeight.Bold)
+                        Text(dateFmt.format(now).replaceFirstChar { it.uppercase() }, color = secondary, fontSize = 12.sp)
+                    }
+                }
+                WidgetTemplate.QUICK_LAUNCH -> {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Чат Koto", color = accentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(chip)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Модели", color = primary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }

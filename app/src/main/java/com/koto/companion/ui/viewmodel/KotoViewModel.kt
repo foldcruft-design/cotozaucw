@@ -89,6 +89,10 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, AiProviderType.GEMINI)
     val themeMode = settingsStore.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppThemeMode.SYSTEM)
+    val liquidGlassSettings = settingsStore.liquidGlassSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.koto.companion.domain.model.LiquidGlassSettings())
+    val favoriteModelIds = settingsStore.favoriteModelIdsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val overlaySettings = settingsStore.overlaySettingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, OverlaySettings())
     val voiceSettings = settingsStore.voiceSettingsFlow
@@ -382,6 +386,18 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
     fun setResponseStyle(style: com.koto.companion.domain.model.ResponseStyle) {
         viewModelScope.launch {
             settingsStore.saveLocalAiSettings(localAiSettings.value.copy(responseStyle = style))
+        }
+    }
+
+    fun updateLiquidGlassSettings(settings: com.koto.companion.domain.model.LiquidGlassSettings) {
+        viewModelScope.launch {
+            settingsStore.saveLiquidGlassSettings(settings)
+        }
+    }
+
+    fun toggleFavoriteModel(modelId: String) {
+        viewModelScope.launch {
+            settingsStore.toggleFavoriteModel(modelId)
         }
     }
 

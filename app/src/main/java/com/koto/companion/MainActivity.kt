@@ -11,7 +11,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -34,14 +39,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.overlay.MascotOverlayService
+import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.ConfirmationSheetDialog
 import com.koto.companion.ui.components.DockDestination
 import com.koto.companion.ui.components.ExportJsonDialog
 import com.koto.companion.ui.components.KotoBackdrop
-import com.koto.companion.ui.components.KotoFloatingDock
+import com.koto.companion.ui.components.LiquidGlassNavigation
 import com.koto.companion.ui.screens.ChatScreen
 import com.koto.companion.ui.screens.HomeCompanionScreen
 import com.koto.companion.ui.screens.KotoWorkspaceScreen
@@ -51,6 +58,7 @@ import com.koto.companion.ui.screens.ProvidersCatalogScreen
 import com.koto.companion.ui.screens.SettingsMemoryScreen
 import com.koto.companion.ui.screens.WidgetStudioScreen
 import com.koto.companion.ui.screens.WorkspaceScreen
+import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.KotoTheme
 import com.koto.companion.ui.viewmodel.KotoViewModel
 import com.koto.companion.widgets.EXTRA_OPEN_WIDGETS
@@ -70,13 +78,15 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by vm.themeMode.collectAsState()
+            val glassSettings by vm.liquidGlassSettings.collectAsState()
             val pendingConfirm by vm.pendingConfirmation.collectAsState()
             val exportedJson by vm.exportedMemoryJson.collectAsState()
             val statusBanner by vm.statusBanner.collectAsState()
             val chatError by vm.chatError.collectAsState()
             val context = LocalContext.current
+            val density = LocalDensity.current
 
-            KotoTheme(mode = themeMode) {
+            KotoTheme(mode = themeMode, glassSettings = glassSettings) {
                 val snackbarHostState = remember { SnackbarHostState() }
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
                 var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
@@ -137,29 +147,43 @@ class MainActivity : ComponentActivity() {
                     micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
 
-                val destinations = listOf(
-                    DockDestination("Koto", Icons.Outlined.Pets),
-                    DockDestination("Чат", Icons.Outlined.ChatBubbleOutline),
-                    DockDestination("Дела", Icons.Outlined.FolderOpen),
-                    DockDestination("ИИ", Icons.Outlined.Hub),
-                    DockDestination("Опции", Icons.Outlined.Tune)
-                )
+                val destinations = remember {
+                    listOf(
+                        DockDestination("Koto", Icons.Outlined.Pets),
+                        DockDestination("Чат", Icons.Outlined.ChatBubbleOutline),
+                        DockDestination("Дела", Icons.Outlined.FolderOpen),
+                        DockDestination("ИИ", Icons.Outlined.Hub),
+                        DockDestination("Опции", Icons.Outlined.Tune)
+                    )
+                }
+
+                // Single source of truth for WindowInsets — zero double application!
+                val imeBottomPx = WindowInsets.ime.getBottom(density)
+                val isImeOpen = ChatInsetsMath.isImeOpen(imeBottomPx)
+                val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val dockVisible = !isImeOpen
+                val snackbarBottomDp = if (isImeOpen) KotoSpacing.sm else {
+                    ChatInsetsMath.dockReserveDp(navBarBottomDp.value.toInt(), dockVisible).dp + KotoSpacing.xs
+                }
 
                 KotoBackdrop {
                     Scaffold(
                         containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
-                                modifier = Modifier.padding(bottom = 84.dp)
+                                modifier = Modifier
+                                    .imePadding()
+                                    .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
+                                    .padding(bottom = snackbarBottomDp)
                             )
                         }
-                    ) { innerPadding ->
+                    ) { _ ->
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .statusBarsPadding()
-                                .padding(bottom = innerPadding.calculateBottomPadding())
                         ) {
                             when {
                                 showWidgetStudio -> WidgetStudioScreen(vm = vm)
@@ -183,6 +207,8 @@ class MainActivity : ComponentActivity() {
                                 )
                                 selectedTab == 1 -> ChatScreen(
                                     vm = vm,
+                                    isImeOpen = isImeOpen,
+                                    dockVisible = dockVisible,
                                     onPickAttachment = {
                                         attachmentLauncher.launch(arrayOf("image/*", "text/*", "application/pdf", "application/json"))
                                     },
@@ -211,16 +237,19 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         ProvidersCatalogScreen(
                                             vm = vm,
-                                            onSelectProvider = { editingProvider = it }
+                                            onSelectProvider = { editingProvider = it },
+                                            onOpenLocalModels = { showLocalModels = true },
+                                            onImportGguf = { ggufImportLauncher.launch(arrayOf("*/*")) }
                                         )
                                     }
                                 }
                                 else -> SettingsMemoryScreen(vm = vm)
                             }
 
-                            KotoFloatingDock(
+                            LiquidGlassNavigation(
                                 destinations = destinations,
                                 selectedIndex = selectedTab,
+                                visible = dockVisible,
                                 onSelect = {
                                     showWidgetStudio = false
                                     showLocalModels = false

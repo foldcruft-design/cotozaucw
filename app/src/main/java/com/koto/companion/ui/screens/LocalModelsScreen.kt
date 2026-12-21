@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -35,8 +39,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,12 +60,21 @@ import com.koto.companion.data.localai.LocalModelSpec
 import com.koto.companion.data.localai.ModelPurpose
 import com.koto.companion.data.localai.PerformanceProfile
 import com.koto.companion.data.localai.RouterMode
+import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.KotoExpandableSection
 import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoPrimaryButton
 import com.koto.companion.ui.components.KotoSecondaryButton
 import com.koto.companion.ui.components.KotoSegmentedBar
 import com.koto.companion.ui.components.KotoStatusIndicator
+import com.koto.companion.ui.components.LiquidGlassDropdown
+import com.koto.companion.ui.components.LiquidGlassSurface
+import com.koto.companion.ui.components.LiquidGlassSwitch
+import com.koto.companion.ui.components.LiquidGlassTextField
+import com.koto.companion.ui.components.ModelBrandIconResolver
+import com.koto.companion.ui.components.ModelCard
+import com.koto.companion.ui.components.ModelCardData
+import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
 import java.util.Locale
@@ -80,26 +91,51 @@ fun LocalModelsScreen(
     val hardware by vm.deviceHardware.collectAsState()
     val storedModels by vm.localModels.collectAsState()
     val activeDownloads by vm.activeDownloads.collectAsState()
+    val favoriteIds by vm.favoriteModelIds.collectAsState()
 
     var filterPurpose by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf("NAME") }
 
     LaunchedEffect(Unit) { vm.refreshHardwareSnapshot() }
 
     val storedById = remember(storedModels) { storedModels.associateBy { it.id } }
-    val userImported = remember(storedModels) { storedModels.filter { it.isUserImported } }
-    val filteredCatalog = remember(filterPurpose) {
-        when (filterPurpose) {
+    val userImported = remember(storedModels, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        storedModels.filter { it.isUserImported }.filter {
+            q.isEmpty() || it.displayName.lowercase().contains(q) || it.quantization.lowercase().contains(q)
+        }
+    }
+    val filteredCatalog = remember(filterPurpose, searchQuery, sortMode, favoriteIds, storedById) {
+        val q = searchQuery.trim().lowercase()
+        val base = when (filterPurpose) {
+            "FAV" -> LocalModelCatalog.entries.filter { favoriteIds.contains(it.id) }
             "CODING" -> LocalModelCatalog.entries.filter { it.purpose == ModelPurpose.CODING }
             "REASONING" -> LocalModelCatalog.entries.filter { it.purpose == ModelPurpose.REASONING }
             "COMPACT" -> LocalModelCatalog.entries.filter { it.estimatedRamMb <= 3200L }
             else -> LocalModelCatalog.entries
+        }.filter { spec ->
+            q.isEmpty() ||
+                spec.displayName.lowercase().contains(q) ||
+                spec.family.lowercase().contains(q) ||
+                spec.developer.lowercase().contains(q) ||
+                spec.shortNote.lowercase().contains(q)
+        }
+        when (sortMode) {
+            "SIZE" -> base.sortedBy { it.fileSizeBytes }
+            "SPEED" -> base.sortedByDescending { storedById[it.id]?.benchTokPerSec ?: 0.0 }
+            "FAV" -> base.sortedByDescending { if (favoriteIds.contains(it.id)) 1 else 0 }
+            else -> base.sortedBy { it.displayName }
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockBottom = navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp + KotoSpacing.md
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = KotoSpacing.lg, end = KotoSpacing.lg, top = KotoSpacing.md, bottom = dockBottom),
+        verticalArrangement = Arrangement.spacedBy(KotoSpacing.md)
     ) {
         // Header
         item {
@@ -185,10 +221,9 @@ fun LocalModelsScreen(
                     if (localSettings.routerMode == RouterMode.OFFLINE) {
                         Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = g.oliveAccent, modifier = Modifier.size(22.dp))
                     } else {
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = localSettings.allowCloudFallback,
-                            onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(allowCloudFallback = it)) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = g.oliveAccent)
+                            onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(allowCloudFallback = it)) }
                         )
                     }
                 }
@@ -357,10 +392,9 @@ fun LocalModelsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Авто-выгрузка в игровом режиме", style = MaterialTheme.typography.bodySmall, color = g.textPrimary)
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = localSettings.autoUnloadInGameMode,
-                        onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(autoUnloadInGameMode = it)) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = g.oliveAccent)
+                        onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(autoUnloadInGameMode = it)) }
                     )
                 }
                 Row(
@@ -369,10 +403,9 @@ fun LocalModelsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Сжимать контекст при нехватке RAM", style = MaterialTheme.typography.bodySmall, color = g.textPrimary)
-                    Switch(
+                    LiquidGlassSwitch(
                         checked = localSettings.autoShrinkCtxOnLowRam,
-                        onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(autoShrinkCtxOnLowRam = it)) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = g.oliveAccent)
+                        onCheckedChange = { vm.updateLocalAiSettings(localSettings.copy(autoShrinkCtxOnLowRam = it)) }
                     )
                 }
             }
@@ -398,6 +431,8 @@ fun LocalModelsScreen(
                     entity = entity,
                     isLoaded = runtime.loadedModelId == entity.id,
                     isSelectedManual = localSettings.selectedLocalModelId == entity.id,
+                    isFavorite = favoriteIds.contains(entity.id),
+                    onToggleFavorite = { vm.toggleFavoriteModel(entity.id) },
                     onLoad = { vm.loadLocalModel(entity.id) },
                     onVerify = { vm.verifyLocalModel(entity.id) },
                     onBenchmark = { vm.benchmarkLocalModel(entity.id) },
@@ -406,18 +441,58 @@ fun LocalModelsScreen(
             }
         }
 
-        // Catalog filter
+        // Catalog search, filter & sort
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Каталог open-weight моделей", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+            Column(verticalArrangement = Arrangement.spacedBy(KotoSpacing.sm)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Каталог open-weight моделей", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                    LiquidGlassDropdown(
+                        label = "",
+                        selectedText = when (sortMode) {
+                            "SIZE" -> "Размер"
+                            "SPEED" -> "Скорость"
+                            "FAV" -> "Избр."
+                            else -> "Имя"
+                        },
+                        options = listOf(
+                            "NAME" to "По имени",
+                            "SIZE" to "По размеру",
+                            "SPEED" to "По скорости",
+                            "FAV" to "Избранные"
+                        ),
+                        onSelect = { sortMode = it }
+                    )
+                }
                 Text(
                     "Веса не вшиваются в APK — загрузка только по HTTPS с разрешённых хостов с проверкой заголовка GGUF.",
                     style = MaterialTheme.typography.labelSmall,
                     color = g.textSecondary
                 )
+                LiquidGlassSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    padding = PaddingValues(KotoSpacing.xs)
+                ) {
+                    LiquidGlassTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Поиск по названию, семейству…",
+                        singleLine = true,
+                        maxLines = 1,
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Search, contentDescription = null, tint = g.textTertiary, modifier = Modifier.size(18.dp))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 KotoSegmentedBar(
                     items = listOf(
                         "ALL" to "Все",
+                        "FAV" to "★",
                         "COMPACT" to "Лёгкие",
                         "CODING" to "Код",
                         "REASONING" to "Анализ"
@@ -441,6 +516,8 @@ fun LocalModelsScreen(
                 compat = compat,
                 isLoaded = runtime.loadedModelId == spec.id,
                 isSelectedManual = localSettings.selectedLocalModelId == spec.id,
+                isFavorite = favoriteIds.contains(spec.id),
+                onToggleFavorite = { vm.toggleFavoriteModel(spec.id) },
                 onDownloadOrResume = { vm.downloadLocalModel(spec) },
                 onPause = { vm.pauseLocalModelDownload(spec.id) },
                 onLoad = { vm.loadLocalModel(spec.id) },
@@ -466,41 +543,57 @@ private fun StoredModelRow(
     entity: LocalModelEntity,
     isLoaded: Boolean,
     isSelectedManual: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onLoad: () -> Unit,
     onVerify: () -> Unit,
     onBenchmark: () -> Unit,
     onDelete: () -> Unit
 ) {
     val g = LocalKotoGlass.current
-    KotoGlassCard(modifier = Modifier.fillMaxWidth(), strong = isLoaded || isSelectedManual) {
-        Text(entity.displayName, style = MaterialTheme.typography.titleMedium, color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            "${entity.quantization} · ${LocalModelCatalog.formatSize(entity.fileSizeBytes)} · ~${entity.ramEstimateMb} МБ RAM" +
-                if (entity.benchTokPerSec > 0.0) String.format(Locale.US, " · %.1f tok/s", entity.benchTokPerSec) else "",
-            style = MaterialTheme.typography.labelSmall,
-            color = g.textSecondary
+    val brandKey = remember(entity.displayName, entity.isUserImported) {
+        ModelBrandIconResolver.resolveKeyForLocalModel(
+            family = "",
+            developer = "",
+            displayName = entity.displayName,
+            isUserImported = entity.isUserImported
         )
-        Spacer(Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            KotoSecondaryButton(
-                text = if (isLoaded) "Активна" else "Загрузить",
-                icon = Icons.Outlined.PlayArrow,
-                active = isLoaded,
-                modifier = Modifier.weight(1f),
-                onClick = onLoad
-            )
-            KotoSecondaryButton(
-                text = "Bench",
-                icon = Icons.Outlined.Speed,
-                modifier = Modifier.weight(0.8f),
-                onClick = onBenchmark
-            )
-            IconButton(onClick = onVerify, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.VerifiedUser, contentDescription = "Проверить", tint = g.textSecondary)
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
-            }
+    }
+    ModelCard(
+        data = ModelCardData(
+            id = entity.id,
+            title = entity.displayName,
+            subtitle = "Импортированная GGUF",
+            brandKey = brandKey,
+            quantizationLabel = entity.quantization,
+            fileSizeLabel = LocalModelCatalog.formatSize(entity.fileSizeBytes),
+            ramEstimateLabel = "~${entity.ramEstimateMb} МБ RAM",
+            measuredTokPerSec = entity.benchTokPerSec,
+            statusBadge = if (isLoaded) "Активна" else "Готова",
+            statusIsActive = isLoaded,
+            isFavorite = isFavorite,
+            isHighlighted = isLoaded || isSelectedManual
+        ),
+        onToggleFavorite = onToggleFavorite
+    ) {
+        KotoSecondaryButton(
+            text = if (isLoaded) "Активна" else "Загрузить",
+            icon = Icons.Outlined.PlayArrow,
+            active = isLoaded,
+            modifier = Modifier.weight(1f),
+            onClick = onLoad
+        )
+        KotoSecondaryButton(
+            text = "Bench",
+            icon = Icons.Outlined.Speed,
+            modifier = Modifier.weight(0.8f),
+            onClick = onBenchmark
+        )
+        IconButton(onClick = onVerify, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.VerifiedUser, contentDescription = "Проверить", tint = g.textSecondary)
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
         }
     }
 }
@@ -515,6 +608,8 @@ private fun CatalogModelCard(
     compat: CompatibilityLevel,
     isLoaded: Boolean,
     isSelectedManual: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onDownloadOrResume: () -> Unit,
     onPause: () -> Unit,
     onLoad: () -> Unit,
@@ -526,130 +621,108 @@ private fun CatalogModelCard(
     val isDownloading = downloadBytes != null || stored?.status == "DOWNLOADING"
     val isReady = stored?.status == "READY"
     val isPaused = !isDownloading && stored?.status == "PAUSED" && (stored.downloadedBytes > 0L)
+    val done = downloadBytes ?: stored?.downloadedBytes ?: 0L
+    val ratio = if (isDownloading && downloadTotal > 0L) (done.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f) else null
+    val dlDetail = if (isDownloading) {
+        "${LocalModelCatalog.formatSize(done)} / ${LocalModelCatalog.formatSize(downloadTotal)}" +
+            if (downloadSpeed > 0L) " · ${LocalModelCatalog.formatSize(downloadSpeed)}/с" else ""
+    } else null
 
-    KotoGlassCard(modifier = Modifier.fillMaxWidth(), strong = isLoaded || isSelectedManual) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(spec.displayName, style = MaterialTheme.typography.titleMedium, color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${spec.family} · ${spec.quantization} · ${spec.license} · ${spec.russianSupport.label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = g.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (compat == CompatibilityLevel.OPTIMAL) g.oliveSoft else g.buttonSubtleBg)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    compat.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (compat) {
-                        CompatibilityLevel.OPTIMAL -> g.oliveAccent
-                        CompatibilityLevel.TOO_LARGE -> g.danger
-                        else -> g.textSecondary
-                    },
-                    maxLines = 1
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(spec.shortNote, style = MaterialTheme.typography.bodySmall, color = g.textSecondary)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Размер: ${LocalModelCatalog.formatSize(spec.fileSizeBytes)} · RAM: ~${String.format(Locale.US, "%.1f", spec.estimatedRamMb / 1024f)} ГБ · ${spec.purpose.label}" +
-                if ((stored?.benchTokPerSec ?: 0.0) > 0.0) String.format(Locale.US, " · %.1f tok/s", stored?.benchTokPerSec ?: 0.0) else "",
-            style = MaterialTheme.typography.labelSmall,
-            color = g.textTertiary
+    val brandKey = remember(spec.family, spec.developer, spec.displayName) {
+        ModelBrandIconResolver.resolveKeyForLocalModel(
+            family = spec.family,
+            developer = spec.developer,
+            displayName = spec.displayName
         )
+    }
 
-        if (isDownloading) {
-            val done = downloadBytes ?: stored?.downloadedBytes ?: 0L
-            val ratio = if (downloadTotal > 0L) (done.toFloat() / downloadTotal.toFloat()).coerceIn(0f, 1f) else 0f
-            Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(
-                progress = { ratio },
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                color = g.oliveAccent,
-                trackColor = g.buttonSubtleBg
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "${LocalModelCatalog.formatSize(done)} / ${LocalModelCatalog.formatSize(downloadTotal)}" +
-                    if (downloadSpeed > 0L) " · ${LocalModelCatalog.formatSize(downloadSpeed)}/с" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = g.textSecondary
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                isDownloading -> {
-                    KotoSecondaryButton(
-                        text = "Пауза",
-                        icon = Icons.Outlined.Pause,
-                        modifier = Modifier.weight(1f),
-                        onClick = onPause
-                    )
+    ModelCard(
+        data = ModelCardData(
+            id = spec.id,
+            title = spec.displayName,
+            subtitle = "${spec.family} · ${spec.developer} · ${spec.license} · ${spec.russianSupport.label}",
+            description = spec.shortNote,
+            brandKey = brandKey,
+            paramsLabel = spec.paramCountLabel,
+            quantizationLabel = spec.quantization,
+            fileSizeLabel = LocalModelCatalog.formatSize(spec.fileSizeBytes),
+            ramEstimateLabel = "~${String.format(Locale.US, "%.1f", spec.estimatedRamMb / 1024f)} ГБ RAM",
+            measuredTokPerSec = stored?.benchTokPerSec ?: 0.0,
+            supportsVision = spec.supportsVision,
+            supportsTools = spec.purpose == ModelPurpose.CODING || spec.purpose == ModelPurpose.GENERAL,
+            statusBadge = when {
+                isLoaded -> "Активна"
+                isReady -> "Готова"
+                isDownloading -> "Загрузка"
+                isPaused -> "Пауза"
+                else -> compat.label
+            },
+            statusIsError = !isLoaded && !isReady && compat == CompatibilityLevel.TOO_LARGE,
+            statusIsActive = isLoaded || isReady || compat == CompatibilityLevel.OPTIMAL,
+            downloadProgress = ratio,
+            downloadDetail = dlDetail,
+            isFavorite = isFavorite,
+            isHighlighted = isLoaded || isSelectedManual
+        ),
+        onToggleFavorite = onToggleFavorite
+    ) {
+        when {
+            isDownloading -> {
+                KotoSecondaryButton(
+                    text = "Пауза",
+                    icon = Icons.Outlined.Pause,
+                    modifier = Modifier.weight(1f),
+                    onClick = onPause
+                )
+            }
+            isReady -> {
+                KotoPrimaryButton(
+                    text = if (isLoaded) "Активна" else "Загрузить",
+                    icon = Icons.Outlined.PlayArrow,
+                    modifier = Modifier.weight(1f),
+                    onClick = onLoad
+                )
+                KotoSecondaryButton(
+                    text = "Bench",
+                    icon = Icons.Outlined.Speed,
+                    modifier = Modifier.weight(0.75f),
+                    onClick = onBenchmark
+                )
+                IconButton(onClick = onVerify, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Outlined.VerifiedUser, contentDescription = "Проверить GGUF", tint = g.textSecondary)
                 }
-                isReady -> {
-                    KotoPrimaryButton(
-                        text = if (isLoaded) "Активна" else "Загрузить",
-                        icon = Icons.Outlined.PlayArrow,
-                        modifier = Modifier.weight(1f),
-                        onClick = onLoad
-                    )
-                    KotoSecondaryButton(
-                        text = "Bench",
-                        icon = Icons.Outlined.Speed,
-                        modifier = Modifier.weight(0.75f),
-                        onClick = onBenchmark
-                    )
-                    IconButton(onClick = onVerify, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Outlined.VerifiedUser, contentDescription = "Проверить GGUF", tint = g.textSecondary)
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
-                    }
+                IconButton(onClick = onDelete, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
                 }
-                isPaused -> {
-                    KotoPrimaryButton(
-                        text = "Продолжить",
-                        icon = Icons.Outlined.Download,
-                        modifier = Modifier.weight(1f),
-                        onClick = onDownloadOrResume
-                    )
-                    IconButton(onClick = onDelete, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
-                    }
+            }
+            isPaused -> {
+                KotoPrimaryButton(
+                    text = "Продолжить",
+                    icon = Icons.Outlined.Download,
+                    modifier = Modifier.weight(1f),
+                    onClick = onDownloadOrResume
+                )
+                IconButton(onClick = onDelete, modifier = Modifier.size(42.dp)) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
                 }
-                else -> {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onDownloadOrResume),
-                        color = g.buttonSubtleBg,
-                        shape = RoundedCornerShape(14.dp)
+            }
+            else -> {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onDownloadOrResume),
+                    color = g.buttonSubtleBg,
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, tint = g.textPrimary, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Скачать (${LocalModelCatalog.formatSize(spec.fileSizeBytes)})", style = MaterialTheme.typography.labelMedium, color = g.textPrimary, maxLines = 1)
-                        }
+                        Icon(Icons.Outlined.Download, contentDescription = null, tint = g.textPrimary, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Скачать (${LocalModelCatalog.formatSize(spec.fileSizeBytes)})", style = MaterialTheme.typography.labelMedium, color = g.textPrimary, maxLines = 1)
                     }
                 }
             }
