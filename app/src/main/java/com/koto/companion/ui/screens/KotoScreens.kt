@@ -118,6 +118,7 @@ import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
 import com.koto.companion.domain.model.LiquidGlassSettings
+import com.koto.companion.domain.model.MascotSkinRules
 import com.koto.companion.domain.model.MascotState
 import com.koto.companion.ui.glass.LiquidGlassQualityResolver
 import com.koto.companion.ui.glass.LocalMeasuredDockHeightDp
@@ -178,12 +179,17 @@ fun HomeCompanionScreen(
     onOpenWorkspace: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenGlassPreview: () -> Unit = {},
+    onOpenSkins: () -> Unit = {},
     onRequestMic: (() -> Unit) -> Unit = {},
     onSendQuickPrompt: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val g = LocalKotoGlass.current
     val mascotState by vm.mascotState.collectAsState()
+    val skinSettings by vm.mascotSkinSettings.collectAsState()
+    val effectiveSkinId = remember(skinSettings) {
+        MascotSkinRules.resolveEffectiveSkinId(skinSettings, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+    }
     val isSpeaking by vm.voiceEngine.isSpeaking.collectAsState()
     val isListening by vm.voiceEngine.isListening.collectAsState()
     val overlay by vm.overlaySettings.collectAsState()
@@ -317,6 +323,14 @@ fun HomeCompanionScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("Скины") },
+                                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onOpenSkins()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Тест-стенд стекла") },
                                 leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
                                 onClick = {
@@ -347,6 +361,9 @@ fun HomeCompanionScreen(
                 ) {
                     KotoMascotView(
                         state = mascotState,
+                        skinId = effectiveSkinId,
+                        customSkins = skinSettings.customSkins,
+                        animationsEnabled = !skinSettings.animationsDisabled,
                         isSpeaking = isSpeaking,
                         agentProgress = if (agentSnap.isRunning) agentSnap.progress else null,
                         batterySaver = overlay.batterySaver,
@@ -354,6 +371,34 @@ fun HomeCompanionScreen(
                         onTap = { vm.onMascotTap() },
                         onPet = { vm.onMascotPet() }
                     )
+                    LiquidGlassContainer(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 6.dp, bottom = 10.dp),
+                        material = if (g.isAmoled) LiquidGlassMaterial.AMOLED else LiquidGlassMaterial.PRISM,
+                        cornerRadius = 18.dp,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        onClick = onOpenSkins
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = g.textPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Скины",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = g.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
@@ -768,6 +813,10 @@ fun ChatScreen(
     val pendingAttachment by vm.pendingAttachment.collectAsState()
     val attachmentVisionWarning by vm.attachmentVisionWarning.collectAsState()
     val mascotState by vm.mascotState.collectAsState()
+    val skinSettings by vm.mascotSkinSettings.collectAsState()
+    val effectiveSkinId = remember(skinSettings) {
+        MascotSkinRules.resolveEffectiveSkinId(skinSettings, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+    }
     val activeModelLabel by vm.activeModelLabel.collectAsState()
     val localAiSettings by vm.localAiSettings.collectAsState()
     val localRuntimeState by vm.localRuntimeState.collectAsState()
@@ -823,6 +872,9 @@ fun ChatScreen(
             ) {
                 KotoMascotView(
                     state = mascotState,
+                    skinId = effectiveSkinId,
+                    customSkins = skinSettings.customSkins,
+                    animationsEnabled = !skinSettings.animationsDisabled,
                     isSpeaking = isSpeaking,
                     agentProgress = if (agentSnap.isRunning) agentSnap.progress else null,
                     size = 46.dp,

@@ -12,13 +12,17 @@ import com.koto.companion.data.localai.RouterMode
 import com.koto.companion.domain.model.AiProviderType
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.CustomSkinRecord
 import com.koto.companion.domain.model.LiquidGlassSettings
+import com.koto.companion.domain.model.MascotSkinSettings
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.domain.model.PrivacySettings
 import com.koto.companion.domain.model.VoiceSettings
 import com.koto.companion.domain.model.WalkFrequency
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 data class LocalAiSettings(
     val routerMode: RouterMode = RouterMode.BALANCED,
@@ -74,6 +78,26 @@ class SettingsStore(private val context: Context) {
     val favoriteModelIdsFlow: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         val raw = prefs[KEY_FAVORITE_MODELS].orEmpty()
         raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    val mascotSkinSettingsFlow: Flow<MascotSkinSettings> = context.dataStore.data.map { prefs ->
+        val favs = prefs[KEY_SKIN_FAVORITES].orEmpty()
+            .split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val rawCustom = prefs[KEY_SKIN_CUSTOM_JSON].orEmpty()
+        val customRecords: List<CustomSkinRecord> = if (rawCustom.isBlank()) {
+            emptyList()
+        } else {
+            runCatching { skinJson.decodeFromString<List<CustomSkinRecord>>(rawCustom) }
+                .getOrDefault(emptyList())
+        }
+        MascotSkinSettings(
+            activeSkinId = prefs[KEY_SKIN_ACTIVE_ID] ?: MascotSkinSettings.DEFAULT_SKIN_ID,
+            favoriteSkinIds = favs,
+            autoByTimeOfDay = prefs[KEY_SKIN_AUTO_TIME] ?: false,
+            animationsDisabled = prefs[KEY_SKIN_ANIM_DISABLED] ?: false,
+            previewScale = prefs[KEY_SKIN_PREVIEW_SCALE] ?: 1.0f,
+            customSkins = customRecords
+        ).normalized()
     }
 
     val overlaySettingsFlow: Flow<OverlaySettings> = context.dataStore.data.map { prefs ->
@@ -221,6 +245,18 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun saveMascotSkinSettings(settings: MascotSkinSettings) {
+        val n = settings.normalized()
+        context.dataStore.edit { prefs ->
+            prefs[KEY_SKIN_ACTIVE_ID] = n.activeSkinId
+            prefs[KEY_SKIN_FAVORITES] = n.favoriteSkinIds.sorted().joinToString(",")
+            prefs[KEY_SKIN_AUTO_TIME] = n.autoByTimeOfDay
+            prefs[KEY_SKIN_ANIM_DISABLED] = n.animationsDisabled
+            prefs[KEY_SKIN_PREVIEW_SCALE] = n.previewScale
+            prefs[KEY_SKIN_CUSTOM_JSON] = runCatching { skinJson.encodeToString(n.customSkins) }.getOrDefault("[]")
+        }
+    }
+
     suspend fun saveOverlaySettings(settings: OverlaySettings) {
         context.dataStore.edit { prefs ->
             prefs[KEY_OVERLAY_ENABLED] = settings.enabled
@@ -360,5 +396,12 @@ class SettingsStore(private val context: Context) {
         private val KEY_GLASS_REDUCED_MOTION = booleanPreferencesKey("glass_reduced_motion")
         private val KEY_GLASS_QUALITY_PREF = stringPreferencesKey("glass_quality_pref")
         private val KEY_FAVORITE_MODELS = stringPreferencesKey("favorite_model_ids")
+        private val KEY_SKIN_ACTIVE_ID = stringPreferencesKey("skin_active_id")
+        private val KEY_SKIN_FAVORITES = stringPreferencesKey("skin_favorites")
+        private val KEY_SKIN_AUTO_TIME = booleanPreferencesKey("skin_auto_time")
+        private val KEY_SKIN_ANIM_DISABLED = booleanPreferencesKey("skin_anim_disabled")
+        private val KEY_SKIN_PREVIEW_SCALE = floatPreferencesKey("skin_preview_scale")
+        private val KEY_SKIN_CUSTOM_JSON = stringPreferencesKey("skin_custom_json")
+        private val skinJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }

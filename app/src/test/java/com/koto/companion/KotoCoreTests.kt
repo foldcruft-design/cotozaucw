@@ -1249,6 +1249,85 @@ class KotoCoreTests {
             assertTrue(resolver.monoDrawableResFor(key) != 0)
         }
     }
+
+    @Test
+    fun mascotSkinRules_containsAllTenBuiltInsAndSchedulesByTimeOfDay() {
+        val rules = com.koto.companion.domain.model.MascotSkinRules
+        assertEquals(10, rules.builtInIds.size)
+        val expected = setOf(
+            "classic", "business", "developer", "gentleman", "cyber",
+            "snow", "dark", "cozy", "royal", "detective"
+        )
+        assertEquals(expected, rules.builtInIds)
+
+        assertEquals("snow", rules.resolveAutoSkinForHour(7))
+        assertEquals("business", rules.resolveAutoSkinForHour(13))
+        assertEquals("cozy", rules.resolveAutoSkinForHour(18))
+        assertEquals("cyber", rules.resolveAutoSkinForHour(21))
+        assertEquals("dark", rules.resolveAutoSkinForHour(2))
+        assertEquals("dark", rules.resolveAutoSkinForHour(-1))
+
+        val autoCfg = com.koto.companion.domain.model.MascotSkinSettings(
+            activeSkinId = "royal",
+            autoByTimeOfDay = true
+        )
+        assertEquals("business", rules.resolveEffectiveSkinId(autoCfg, hourOfDay = 12))
+
+        val fallbackCfg = com.koto.companion.domain.model.MascotSkinSettings(
+            activeSkinId = "does_not_exist",
+            autoByTimeOfDay = false
+        )
+        assertEquals("classic", rules.resolveEffectiveSkinId(fallbackCfg, hourOfDay = 12))
+    }
+
+    @Test
+    fun mascotSkinRules_validatesZipEntriesAndClassifiesPoseFilenames() {
+        val rules = com.koto.companion.domain.model.MascotSkinRules
+        assertTrue(rules.isSafeZipEntryName("front.png"))
+        assertTrue(rules.isSafeZipEntryName("pack/side_left.webp"))
+        assertFalse(rules.isSafeZipEntryName("../evil.png"))
+        assertFalse(rules.isSafeZipEntryName("/etc/passwd.png"))
+        assertFalse(rules.isSafeZipEntryName("C:\\temp\\cat.png"))
+        assertFalse(rules.isSafeZipEntryName("sub/../../escape.webp"))
+        assertFalse(rules.isSafeZipEntryName("bad\u0000name.png"))
+        assertFalse(rules.isSafeDirName("../escape"))
+        assertTrue(rules.isSafeDirName("custom_abc123"))
+
+        assertEquals(MascotPose.FRONT, rules.classifyPoseFromFilename("front.png"))
+        assertEquals(MascotPose.SIDE_LEFT, rules.classifyPoseFromFilename("pack/side_left.webp"))
+        assertEquals(MascotPose.SIDE_RIGHT, rules.classifyPoseFromFilename("side_right.png"))
+        assertEquals(MascotPose.THREE_QUARTER_LEFT, rules.classifyPoseFromFilename("tq_left.png"))
+        assertEquals(MascotPose.THREE_QUARTER_RIGHT, rules.classifyPoseFromFilename("three_quarter_right.png"))
+        assertEquals(MascotPose.BACK, rules.classifyPoseFromFilename("back.webp"))
+        assertEquals(MascotPose.BACK_THREE_QUARTER, rules.classifyPoseFromFilename("back_three_quarter.png"))
+        assertNull(rules.classifyPoseFromFilename("readme.txt"))
+    }
+
+    @Test
+    fun mascotSkinSettings_normalizesRangesFavoritesAndCustomRecords() {
+        val badRecord = com.koto.companion.domain.model.CustomSkinRecord(
+            id = "bad",
+            name = "Bad",
+            dirName = "../traversal"
+        )
+        val goodRecord = com.koto.companion.domain.model.CustomSkinRecord(
+            id = "custom_01",
+            name = "My Koto",
+            dirName = "custom_01",
+            supportedPoseNames = listOf("FRONT", "SIDE_LEFT")
+        )
+        val raw = com.koto.companion.domain.model.MascotSkinSettings(
+            activeSkinId = "  BUSINESS ",
+            favoriteSkinIds = setOf(" Cyber ", "", "business"),
+            previewScale = 4.0f,
+            customSkins = listOf(badRecord, goodRecord, goodRecord)
+        ).normalized()
+
+        assertEquals("business", raw.activeSkinId)
+        assertEquals(setOf("cyber", "business"), raw.favoriteSkinIds)
+        assertEquals(com.koto.companion.domain.model.MascotSkinSettings.MAX_PREVIEW_SCALE, raw.previewScale, 1e-4f)
+        assertEquals(1, raw.customSkins.size)
+        assertEquals("custom_01", raw.customSkins.first().id)
+        assertEquals(listOf(MascotPose.FRONT, MascotPose.SIDE_LEFT), raw.customSkins.first().supportedPoses)
+    }
 }
-
-

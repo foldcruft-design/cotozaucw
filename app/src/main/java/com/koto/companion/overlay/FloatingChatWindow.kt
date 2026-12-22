@@ -49,6 +49,7 @@ class FloatingChatWindow(
 ) {
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
+    private var avatarView: ImageView? = null
     private var messagesContainer: LinearLayout? = null
     private var scrollView: ScrollView? = null
     private var inputField: EditText? = null
@@ -63,7 +64,13 @@ class FloatingChatWindow(
     private var isVisible = false
     private var lastSummaryRendered: String = ""
 
-    fun show(anchorX: Int, anchorY: Int, mascotSize: Int, activeModelLabel: String = "Offline / Auto") {
+    fun show(
+        anchorX: Int,
+        anchorY: Int,
+        mascotSize: Int,
+        activeModelLabel: String = "Offline / Auto",
+        skinAvatar: android.graphics.Bitmap? = null
+    ) {
         if (isVisible) return
         val dm = context.resources.displayMetrics
         val density = dm.density
@@ -106,12 +113,17 @@ class FloatingChatWindow(
             gravity = Gravity.CENTER_VERTICAL
         }
         val avatar = ImageView(context).apply {
-            setImageResource(R.drawable.koto_front)
+            if (skinAvatar != null && !skinAvatar.isRecycled) {
+                setImageBitmap(skinAvatar)
+            } else {
+                setImageResource(R.drawable.koto_front)
+            }
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams((34 * density).toInt(), (34 * density).toInt()).apply {
                 marginEnd = (10 * density).toInt()
             }
         }
+        avatarView = avatar
         val titleCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -336,6 +348,15 @@ class FloatingChatWindow(
         statusText?.text = label
     }
 
+    fun updateSkinAvatar(skinAvatar: android.graphics.Bitmap?) {
+        val view = avatarView ?: return
+        if (skinAvatar != null && !skinAvatar.isRecycled) {
+            view.setImageBitmap(skinAvatar)
+        } else {
+            view.setImageResource(R.drawable.koto_front)
+        }
+    }
+
     private fun submitInput() {
         val text = inputField?.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) return
@@ -505,6 +526,7 @@ class FloatingChatWindow(
         hideKeyboard()
         rootView?.let { runCatching { windowManager.removeView(it) } }
         rootView = null
+        avatarView = null
         isVisible = false
         onClose()
     }

@@ -1,18 +1,20 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 10693232,
-  "fileCount": 160,
-  "sha256": "a3ca9253719b7a8a12a9944a2fc1a5a2820388e6f4130ff23ed35bef24322970",
+  "sizeBytes": 14357546,
+  "fileCount": 178,
+  "sha256": "9576adce7193dd98cd93a509b1536adc442de5a3666a1e6b037cc3e3342deda6",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
   "gradlewMode": "0755",
   "archiveName": "koto-android-companion.zip",
   "downloadPath": "/downloads/koto-android-companion.zip",
-  "kotlinFileCount": 72,
+  "kotlinFileCount": 76,
   "cppFileCount": 1,
-  "brandIconDrawables": 31,
+  "brandIconDrawables": 28,
   "offlineWallpapers": 6,
-  "designSystem": "Koto Prism Liquid Glass (Convex AGSL SDF + RGB Aberration)",
-  "updatedAt": "2026-12-22T13:28:43Z"
+  "mascotSkinSprites": 14,
+  "builtInSkinsCount": 10,
+  "designSystem": "Koto Prism Liquid Glass (Convex AGSL SDF + RGB Aberration + Skins Gallery)",
+  "updatedAt": "2026-12-22T14:36:43Z"
 }

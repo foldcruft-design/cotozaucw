@@ -38,7 +38,12 @@ import com.koto.companion.domain.model.AiStreamEvent
 import com.koto.companion.domain.model.AppThemeMode
 import com.koto.companion.domain.model.ChatAttachment
 import com.koto.companion.domain.model.GenerationParams
+import com.koto.companion.domain.model.MascotSkinRules
+import com.koto.companion.domain.model.MascotSkinSettings
 import com.koto.companion.domain.model.MascotState
+import com.koto.companion.ui.mascot.CustomSkinManager
+import com.koto.companion.ui.mascot.MascotSkinCatalog
+import com.koto.companion.ui.mascot.SkinImportResult
 import com.koto.companion.domain.model.MemoryCategory
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.domain.model.PendingConfirmation
@@ -93,6 +98,8 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, com.koto.companion.domain.model.LiquidGlassSettings())
     val favoriteModelIds = settingsStore.favoriteModelIdsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val mascotSkinSettings = settingsStore.mascotSkinSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MascotSkinSettings())
     val overlaySettings = settingsStore.overlaySettingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, OverlaySettings())
     val voiceSettings = settingsStore.voiceSettingsFlow
@@ -1537,6 +1544,127 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         val path = _workspaceOpenPath.value
         val contextual = if (!path.isNullOrBlank()) "$goal (активный файл: $path)" else goal
         agentEngine.runGoal(contextual)
+    }
+
+    fun selectMascotSkin(skinId: String) {
+        viewModelScope.launch {
+            val current = mascotSkinSettings.value
+            val updated = current.copy(activeSkinId = skinId, autoByTimeOfDay = false).normalized()
+            settingsStore.saveMascotSkinSettings(updated)
+            triggerWidgetRefresh()
+            val name = MascotSkinCatalog.findById(updated.activeSkinId, updated.customSkins).name
+            _statusBanner.value = "Скин «$name» применён"
+        }
+    }
+
+    fun resetMascotSkinToClassic() {
+        viewModelScope.launch {
+            val current = mascotSkinSettings.value
+            val updated = current.copy(
+                activeSkinId = MascotSkinSettings.DEFAULT_SKIN_ID,
+                autoByTimeOfDay = false
+            ).normalized()
+            settingsStore.saveMascotSkinSettings(updated)
+            triggerWidgetRefresh()
+            _statusBanner.value = "Возвращён стандартный Koto"
+        }
+    }
+
+    fun toggleFavoriteSkin(skinId: String) {
+        viewModelScope.launch {
+            val id = skinId.trim().lowercase()
+            if (id.isEmpty()) return@launch
+            val current = mascotSkinSettings.value
+            val nextFavs = current.favoriteSkinIds.toMutableSet().apply {
+                if (!add(id)) remove(id)
+            }
+            settingsStore.saveMascotSkinSettings(current.copy(favoriteSkinIds = nextFavs))
+        }
+    }
+
+    fun setSkinAutoByTime(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = mascotSkinSettings.value
+            settingsStore.saveMascotSkinSettings(current.copy(autoByTimeOfDay = enabled))
+            triggerWidgetRefresh()
+            _statusBanner.value = if (enabled) "Автосмена скинов по времени включена" else "Автосмена скинов отключена"
+        }
+    }
+
+    fun setSkinAnimationsDisabled(disabled: Boolean) {
+        viewModelScope.launch {
+            val current = mascotSkinSettings.value
+            settingsStore.saveMascotSkinSettings(current.copy(animationsDisabled = disabled))
+        }
+    }
+
+    fun setSkinPreviewScale(scale: Float) {
+        viewModelScope.launch {
+            val current = mascotSkinSettings.value
+            settingsStore.saveMascotSkinSettings(current.copy(previewScale = scale).normalized())
+        }
+    }
+
+    fun pickRandomMascotSkin() {
+        val current = mascotSkinSettings.value
+        val all = MascotSkinCatalog.allSkins(current.customSkins)
+        val pool = all.filter { it.id != current.activeSkinId }.ifEmpty { all }
+        val chosen = pool.random()
+        selectMascotSkin(chosen.id)
+    }
+
+    fun importCustomSkin(uri: Uri, onImported: ((String) -> Unit)? = null) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CustomSkinManager.importFromUri(app, uri)
+            }
+            when (result) {
+                is SkinImportResult.Success -> {
+                    val current = mascotSkinSettings.value
+                    val updated = current.copy(
+                        customSkins = listOf(result.record) + current.customSkins.filterNot { it.id == result.record.id }
+                    ).normalized()
+                    settingsStore.saveMascotSkinSettings(updated)
+                    _statusBanner.value = "Скин «${result.record.name}» импортирован"
+                    onImported?.invoke(result.record.id)
+                }
+                is SkinImportResult.Failure -> {
+                    _chatError.value = result.reason
+                }
+            }
+        }
+    }
+
+    fun deleteCustomSkin(skinId: String) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val current = mascotSkinSettings.value
+            val target = current.customSkins.firstOrNull { it.id == skinId } ?: return@launch
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CustomSkinManager.deleteCustomSkin(app, target.dirName)
+            }
+            val nextActive = if (current.activeSkinId == skinId) MascotSkinSettings.DEFAULT_SKIN_ID else current.activeSkinId
+            val updated = current.copy(
+                activeSkinId = nextActive,
+                favoriteSkinIds = current.favoriteSkinIds - skinId,
+                customSkins = current.customSkins.filterNot { it.id == skinId }
+            ).normalized()
+            settingsStore.saveMascotSkinSettings(updated)
+            triggerWidgetRefresh()
+            _statusBanner.value = "Скин «${target.name}» удалён"
+        }
+    }
+
+    fun resolveEffectiveSkinId(): String {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return MascotSkinRules.resolveEffectiveSkinId(mascotSkinSettings.value, hour)
+    }
+
+    private fun triggerWidgetRefresh() {
+        viewModelScope.launch {
+            runCatching { KotoWidgetManager.refreshAllGlanceWidgets(getApplication()) }
+        }
     }
 
     private fun isNetworkOnline(): Boolean {

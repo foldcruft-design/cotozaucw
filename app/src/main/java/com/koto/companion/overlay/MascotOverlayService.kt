@@ -32,6 +32,8 @@ import androidx.lifecycle.lifecycleScope
 import com.koto.companion.KotoApplication
 import com.koto.companion.MainActivity
 import com.koto.companion.R
+import com.koto.companion.domain.model.MascotSkinRules
+import com.koto.companion.domain.model.MascotSkinSettings
 import com.koto.companion.domain.model.MascotState
 import com.koto.companion.domain.model.OverlaySettings
 import com.koto.companion.voice.KotoVoiceEngine
@@ -65,6 +67,7 @@ class MascotOverlayService : LifecycleService() {
     private var isScreenOn = true
     private var batteryPercent = 100
     private var currentSettings = OverlaySettings()
+    private var currentSkinSettings = MascotSkinSettings()
     private var lastDecision = AdaptiveDecision(
         shouldShowMascot = true,
         shouldRunAnimations = true,
@@ -269,7 +272,7 @@ class MascotOverlayService : LifecycleService() {
                     animationController.setState(MascotState.CURIOUS, 1.8f)
                     val rt = app.localInferenceEngine.state.value
                     val label = if (rt.loadedModelName.isNotBlank()) "${rt.loadedModelName} · Локально" else rt.statusNote
-                    chatWindow.show(mp.x, mp.y, mp.width, activeModelLabel = label)
+                    chatWindow.show(mp.x, mp.y, mp.width, activeModelLabel = label, skinAvatar = renderer.getCurrentFrontBitmap())
                 }
             },
             onPetted = {
@@ -320,6 +323,12 @@ class MascotOverlayService : LifecycleService() {
                 currentSettings = settings
                 applySettings(settings)
                 reevaluateAdaptiveState(forcePkgCheck = true)
+            }
+        }
+        lifecycleScope.launch {
+            app.settingsStore.mascotSkinSettingsFlow.collectLatest { skins ->
+                currentSkinSettings = skins
+                applyActiveSkin(skins)
             }
         }
         lifecycleScope.launch {
@@ -633,6 +642,18 @@ class MascotOverlayService : LifecycleService() {
         if (prev.hideReason != lastDecision.hideReason) {
             updateNotification()
         }
+        if (currentSkinSettings.autoByTimeOfDay) {
+            applyActiveSkin(currentSkinSettings)
+        }
+    }
+
+    private fun applyActiveSkin(skins: MascotSkinSettings) {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val effectiveId = MascotSkinRules.resolveEffectiveSkinId(skins, hour)
+        renderer.setActiveSkin(effectiveId, skins.customSkins)
+        if (chatWindow.isShowing()) {
+            chatWindow.updateSkinAvatar(renderer.getCurrentFrontBitmap())
+        }
     }
 
     private fun persistPosition(x: Int, y: Int) {
@@ -663,7 +684,7 @@ class MascotOverlayService : LifecycleService() {
                     isHiddenByUser = false
                     reevaluateAdaptiveState(forcePkgCheck = false)
                     movementController.paused = true
-                    chatWindow.show(mp.x, mp.y, mp.width)
+                    chatWindow.show(mp.x, mp.y, mp.width, skinAvatar = renderer.getCurrentFrontBitmap())
                 }
             }
             ACTION_STOP -> {
@@ -749,7 +770,7 @@ class MascotOverlayService : LifecycleService() {
                 dismissProactiveBubble()
                 if (!chatWindow.isShowing()) {
                     movementController.paused = true
-                    chatWindow.show(mp.x, mp.y, mp.width)
+                    chatWindow.show(mp.x, mp.y, mp.width, skinAvatar = renderer.getCurrentFrontBitmap())
                 }
             }
         }

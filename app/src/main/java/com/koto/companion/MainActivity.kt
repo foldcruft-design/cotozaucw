@@ -144,6 +144,11 @@ class MainActivity : ComponentActivity() {
                 ) { uri -> if (uri != null) vm.saveCustomBackgroundFromUri(uri) }
 
                 var showGlassPreview by remember { mutableStateOf(false) }
+                var showSkinsGallery by remember { mutableStateOf(false) }
+
+                val customSkinImportLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri -> if (uri != null) vm.importCustomSkin(uri) }
 
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -241,6 +246,15 @@ class MainActivity : ComponentActivity() {
                                                     vm = vm,
                                                     onBack = { showGlassPreview = false }
                                                 )
+                                                showSkinsGallery -> com.koto.companion.ui.screens.SkinsGalleryScreen(
+                                                    vm = vm,
+                                                    onImportCustomSkin = {
+                                                        customSkinImportLauncher.launch(
+                                                            arrayOf("image/png", "image/webp", "application/zip", "application/x-zip-compressed", "*/*")
+                                                        )
+                                                    },
+                                                    onBack = { showSkinsGallery = false }
+                                                )
                                                 showWidgetStudio -> WidgetStudioScreen(vm = vm)
                                                 showLocalModels -> LocalModelsScreen(
                                                     vm = vm,
@@ -261,6 +275,7 @@ class MainActivity : ComponentActivity() {
                                                     onOpenWorkspace = { showKotoWorkspace = true },
                                                     onOpenSettings = { selectedTab = 4 },
                                                     onOpenGlassPreview = { showGlassPreview = true },
+                                                    onOpenSkins = { showSkinsGallery = true },
                                                     onRequestMic = requestMic,
                                                     onSendQuickPrompt = { prompt ->
                                                         vm.sendMessage(prompt)
@@ -327,6 +342,7 @@ class MainActivity : ComponentActivity() {
                                         visible = dockVisible,
                                         onSelect = {
                                             showGlassPreview = false
+                                            showSkinsGallery = false
                                             showWidgetStudio = false
                                             showLocalModels = false
                                             showKotoWorkspace = false

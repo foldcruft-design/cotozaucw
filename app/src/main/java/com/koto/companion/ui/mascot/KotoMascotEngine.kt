@@ -1,5 +1,6 @@
 package com.koto.companion.ui.mascot
 
+import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,15 +34,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.koto.companion.R
+import com.koto.companion.domain.model.CustomSkinRecord
 import com.koto.companion.domain.model.MascotPose
+import com.koto.companion.domain.model.MascotSkinSettings
 import com.koto.companion.domain.model.MascotState
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -49,17 +54,23 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Natural sprite-only Koto mascot renderer.
- * NEVER draws primitive eyes, mouths, or geometric shapes over Koto's face.
- * Preserves exact original proportions (uniform scaleX == scaleY) and uses
- * coordinated turnaround sprites with gentle organic motion around the paw pivot.
+ * Natural sprite-only Koto mascot renderer with full multi-skin support.
+ * - NEVER draws primitive eyes, mouths, or geometric shapes over Koto's face.
+ * - Loads ONLY the active skin's drawable (or custom PNG/WebP/ZIP bitmap) into memory.
+ * - Gracefully mirrors single-angle skins horizontally when facing/walking left.
+ * - Preserves exact original proportions (uniform |scaleX| == scaleY).
  */
 @Composable
 fun KotoMascotView(
     state: MascotState,
+    skinId: String = MascotSkinSettings.DEFAULT_SKIN_ID,
+    customSkins: List<CustomSkinRecord> = emptyList(),
+    forcedPose: MascotPose? = null,
+    animationsEnabled: Boolean = true,
     isSpeaking: Boolean = false,
     agentProgress: Float? = null,
     batterySaver: Boolean = false,
+    glowTint: Color? = null,
     size: Dp = 240.dp,
     modifier: Modifier = Modifier,
     onTap: () -> Unit = {},
@@ -67,34 +78,49 @@ fun KotoMascotView(
     onLongPress: () -> Unit = {},
     onGazeChange: (dx: Float, dy: Float) -> Unit = { _, _ -> }
 ) {
-    val infinite = rememberInfiniteTransition(label = "koto_organic")
-    val breathPeriod = if (batterySaver) 5200 else 3600
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = breathPeriod, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "organic_phase"
-    )
-    val hop by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 560, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "gentle_hop"
-    )
+    val context = LocalContext.current
+    val skinSpec = remember(skinId, customSkins) {
+        MascotSkinCatalog.findById(skinId, customSkins)
+    }
 
-    var idlePose by remember { mutableStateOf(MascotPose.FRONT) }
+    val motionOn = animationsEnabled && !batterySaver
+    val phase: Float
+    val hop: Float
+    if (animationsEnabled) {
+        val infinite = rememberInfiniteTransition(label = "koto_organic")
+        val breathPeriod = if (batterySaver) 5200 else 3600
+        val animatedPhase by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = breathPeriod, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "organic_phase"
+        )
+        val animatedHop by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "gentle_hop"
+        )
+        phase = animatedPhase
+        hop = animatedHop
+    } else {
+        phase = 0f
+        hop = 0f
+    }
+
+    var idlePose by remember(skinSpec.id) { mutableStateOf(MascotPose.FRONT) }
     var gazeX by remember { mutableFloatStateOf(0f) }
     var walkingLeft by remember { mutableStateOf(false) }
 
-    // Natural autonomous look-around between exact original reference poses
-    LaunchedEffect(state, batterySaver) {
-        if (batterySaver) {
+    // Natural autonomous look-around only when animations are enabled and pose isn't manually forced
+    LaunchedEffect(state, motionOn, forcedPose, skinSpec.id) {
+        if (!motionOn || forcedPose != null) {
             idlePose = MascotPose.FRONT
             return@LaunchedEffect
         }
@@ -103,8 +129,12 @@ fun KotoMascotView(
                 MascotState.IDLE_BREATHING, MascotState.BLINK -> {
                     idlePose = MascotPose.FRONT
                     delay(Random.nextLong(3800, 6800))
-                    idlePose = if (Random.nextBoolean()) MascotPose.THREE_QUARTER_RIGHT else MascotPose.THREE_QUARTER_LEFT
-                    delay(Random.nextLong(1900, 3200))
+                    if (skinSpec.isMultiAngle) {
+                        idlePose = if (Random.nextBoolean()) MascotPose.THREE_QUARTER_RIGHT else MascotPose.THREE_QUARTER_LEFT
+                        delay(Random.nextLong(1900, 3200))
+                    } else {
+                        delay(2600)
+                    }
                 }
                 MascotState.WALK -> {
                     delay(1800)
@@ -118,7 +148,7 @@ fun KotoMascotView(
         }
     }
 
-    val pose = when (state) {
+    val pose = forcedPose ?: when (state) {
         MascotState.WALK -> if (walkingLeft) MascotPose.SIDE_LEFT else MascotPose.SIDE_RIGHT
         MascotState.SLEEP -> MascotPose.SIDE_RIGHT
         MascotState.THINKING -> MascotPose.THREE_QUARTER_RIGHT
@@ -134,18 +164,37 @@ fun KotoMascotView(
         else -> idlePose
     }
 
-    val drawableRes = when (pose) {
-        MascotPose.FRONT -> R.drawable.koto_front
-        MascotPose.THREE_QUARTER_RIGHT -> R.drawable.koto_three_quarter
-        MascotPose.THREE_QUARTER_LEFT -> R.drawable.koto_three_quarter_left
-        MascotPose.SIDE_RIGHT -> R.drawable.koto_side_right
-        MascotPose.SIDE_LEFT -> R.drawable.koto_side_left
-        MascotPose.BACK -> R.drawable.koto_back
-        MascotPose.BACK_THREE_QUARTER -> R.drawable.koto_back_three_quarter
+    val resolvedBuiltIn = remember(skinSpec.id, pose) {
+        MascotSkinCatalog.resolveBuiltInDrawable(skinSpec.id, pose)
+    }
+
+    // Load ONLY active custom skin bitmap (disposed automatically when skin or pose changes!)
+    var customBitmap by remember(skinSpec.id, skinSpec.customDirName, pose) { mutableStateOf<Bitmap?>(null) }
+    DisposableEffect(skinSpec.id, skinSpec.customDirName, pose) {
+        val loaded = if (!skinSpec.isBuiltIn && skinSpec.customDirName != null) {
+            CustomSkinManager.loadPoseBitmap(context, skinSpec.customDirName, pose)
+        } else {
+            null
+        }
+        customBitmap = loaded
+        onDispose {
+            if (loaded != null && !loaded.isRecycled) {
+                loaded.recycle()
+            }
+            if (customBitmap === loaded) customBitmap = null
+        }
+    }
+
+    val mirrorX = if (skinSpec.isBuiltIn) {
+        resolvedBuiltIn.mirrorX
+    } else {
+        (pose == MascotPose.SIDE_LEFT || pose == MascotPose.THREE_QUARTER_LEFT) && pose !in skinSpec.supportedPoses
     }
 
     // Strictly uniform proportional scaling — zero distortion!
-    val uniformBreathScale = 1f + sin(phase) * (if (state == MascotState.SLEEP) 0.012f else 0.016f)
+    val uniformBreathScale = if (!animationsEnabled) 1f else {
+        1f + sin(phase) * (if (state == MascotState.SLEEP) 0.012f else 0.016f)
+    }
     val stateUniformScale by animateFloatAsState(
         targetValue = when (state) {
             MascotState.JOY -> 1.03f
@@ -157,7 +206,7 @@ fun KotoMascotView(
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 260f),
         label = "state_uniform_scale"
     )
-    val targetRotation = when (state) {
+    val targetRotation = if (!animationsEnabled) 0f else when (state) {
         MascotState.HEAD_TILT -> 4.2f + sin(phase) * 1.4f
         MascotState.THINKING -> 2.8f + sin(phase * 1.6f) * 1.8f
         MascotState.EAR_WIGGLE -> sin(phase * 2.4f) * 2.6f
@@ -172,7 +221,7 @@ fun KotoMascotView(
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 220f),
         label = "rotation_smooth"
     )
-    val translateY = when {
+    val translateY = if (!animationsEnabled) 0f else when {
         isSpeaking -> -hop * 6f
         state == MascotState.JOY -> -hop * 14f
         state == MascotState.SURPRISE || state == MascotState.TAP_REACT -> -9f
@@ -180,6 +229,9 @@ fun KotoMascotView(
         state == MascotState.STRETCH -> -5f
         else -> sin(phase) * -1.8f
     }
+
+    val effectiveGlow = glowTint ?: Color(skinSpec.glowArgb.toInt())
+    val accentRing = Color(skinSpec.accentArgb.toInt())
 
     Box(
         modifier = modifier
@@ -206,34 +258,32 @@ fun KotoMascotView(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Ambient radial daylight & paw contact shadow (strictly behind/below Koto)
+        // Ambient radial glow & soft paw contact shadow (strictly behind/below Koto)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width
             val h = this.size.height
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        if (state == MascotState.PURR || state == MascotState.JOY) Color(0x2899A87E)
-                        else Color(0x149CA6B4),
+                        if (state == MascotState.PURR || state == MascotState.JOY) effectiveGlow.copy(alpha = 0.34f)
+                        else effectiveGlow.copy(alpha = 0.16f),
                         Color.Transparent
                     ),
                     center = Offset(w * 0.5f, h * 0.62f),
                     radius = w * 0.46f
                 )
             )
-            // Soft ground shadow directly beneath paws
-            val shadowW = w * 0.58f
-            val shadowH = h * 0.055f
+            val shadowW = w * 0.56f
+            val shadowH = h * 0.052f
             drawOval(
-                color = Color(0x26000000),
-                topLeft = Offset((w - shadowW) / 2f, h * 0.91f),
+                color = Color(0x2E000000),
+                topLeft = Offset((w - shadowW) / 2f, h * 0.905f),
                 size = Size(shadowW, shadowH)
             )
-            // Optional delicate progress halo around character when Agent is executing
             if (agentProgress != null && agentProgress > 0f) {
                 val pad = w * 0.04f
                 drawArc(
-                    color = Color(0x308A9874),
+                    color = accentRing.copy(alpha = 0.24f),
                     startAngle = -90f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -242,7 +292,7 @@ fun KotoMascotView(
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawArc(
-                    color = Color(0xCC7B8862),
+                    color = accentRing.copy(alpha = 0.85f),
                     startAngle = -90f,
                     sweepAngle = (agentProgress.coerceIn(0f, 1f)) * 360f,
                     useCenter = false,
@@ -258,24 +308,34 @@ fun KotoMascotView(
                 .fillMaxSize()
                 .graphicsLayer {
                     val s = uniformBreathScale * stateUniformScale
-                    scaleX = s
+                    scaleX = if (mirrorX) -s else s
                     scaleY = s
-                    this.rotationZ = rotationZ
+                    this.rotationZ = if (mirrorX) -rotationZ else rotationZ
                     translationY = translateY
                     transformOrigin = TransformOrigin(0.5f, 0.92f)
                 }
         ) {
-            Crossfade(
-                targetState = drawableRes,
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "koto_sprite_crossfade"
-            ) { res ->
+            val activeCustom = customBitmap
+            if (!skinSpec.isBuiltIn && activeCustom != null && !activeCustom.isRecycled) {
                 Image(
-                    painter = painterResource(id = res),
-                    contentDescription = "Koto",
+                    bitmap = activeCustom.asImageBitmap(),
+                    contentDescription = skinSpec.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Crossfade(
+                    targetState = resolvedBuiltIn.resId,
+                    animationSpec = tween(durationMillis = if (animationsEnabled) 260 else 0, easing = FastOutSlowInEasing),
+                    label = "koto_sprite_crossfade"
+                ) { res ->
+                    Image(
+                        painter = painterResource(id = res),
+                        contentDescription = skinSpec.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }

@@ -48,6 +48,12 @@ import androidx.glance.unit.ColorProvider
 import com.koto.companion.MainActivity
 import com.koto.companion.R
 import com.koto.companion.data.local.KotoDatabase
+import com.koto.companion.data.local.SettingsStore
+import com.koto.companion.domain.model.MascotPose
+import com.koto.companion.domain.model.MascotSkinRules
+import com.koto.companion.ui.mascot.CustomSkinManager
+import com.koto.companion.ui.mascot.MascotSkinCatalog
+import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -90,14 +96,31 @@ class KotoGlanceWidget : GlanceAppWidget() {
             null
         }
 
+        val skinStore = app?.settingsStore ?: SettingsStore(context)
+        val skinSettings = runCatching { skinStore.mascotSkinSettingsFlow.first() }.getOrNull()
+        val effectiveSkinId = if (skinSettings != null) {
+            MascotSkinRules.resolveEffectiveSkinId(skinSettings, Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+        } else {
+            "classic"
+        }
+        val activeSpec = MascotSkinCatalog.findById(effectiveSkinId, skinSettings?.customSkins.orEmpty())
+        val mascotProvider = if (!activeSpec.isBuiltIn && activeSpec.customDirName != null) {
+            CustomSkinManager.loadPoseBitmap(context, activeSpec.customDirName, MascotPose.FRONT, maxDimPx = 192)
+                ?.let { ImageProvider(it) }
+                ?: ImageProvider(R.drawable.koto_front)
+        } else {
+            ImageProvider(MascotSkinCatalog.resolvePreviewDrawable(effectiveSkinId))
+        }
+
         provideContent {
             if (activeWidget == null) {
-                EmptyGlassWidget(context, systemDark, appWidgetId)
+                EmptyGlassWidget(context, systemDark, appWidgetId, mascotProvider)
             } else {
                 KotoGlassWidgetBody(
                     context = context,
                     spec = activeWidget,
                     systemDark = systemDark,
+                    mascotProvider = mascotProvider,
                     localRuntimeState = localRuntimeState,
                     deviceSnapshot = deviceSnapshot,
                     agentSnapshot = agentSnapshot
@@ -171,7 +194,12 @@ class KotoWidgetActionCallback : ActionCallback {
 }
 
 @Composable
-private fun EmptyGlassWidget(context: Context, systemDark: Boolean, appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID) {
+private fun EmptyGlassWidget(
+    context: Context,
+    systemDark: Boolean,
+    appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID,
+    mascotProvider: ImageProvider = ImageProvider(R.drawable.koto_front)
+) {
     val palette = KotoGlassTokens.resolve(WidgetGlassStyle(), systemDark)
     val openIntent = Intent(context, MainActivity::class.java).apply {
         putExtra(EXTRA_OPEN_WIDGETS, true)
@@ -198,7 +226,7 @@ private fun EmptyGlassWidget(context: Context, systemDark: Boolean, appWidgetId:
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Image(
-                provider = ImageProvider(R.drawable.koto_front),
+                provider = mascotProvider,
                 contentDescription = "Koto",
                 modifier = GlanceModifier.size(44.dp)
             )
@@ -227,6 +255,7 @@ private fun KotoGlassWidgetBody(
     context: Context,
     spec: WidgetSpec,
     systemDark: Boolean,
+    mascotProvider: ImageProvider = ImageProvider(R.drawable.koto_front),
     localRuntimeState: com.koto.companion.data.localai.LocalRuntimeState? = null,
     deviceSnapshot: com.koto.companion.data.localai.DeviceHardwareSnapshot? = null,
     agentSnapshot: com.koto.companion.domain.model.AgentExecutionSnapshot? = null
@@ -277,7 +306,7 @@ private fun KotoGlassWidgetBody(
                 ) {
                     if (spec.style.showMascot) {
                         Image(
-                            provider = ImageProvider(R.drawable.koto_front),
+                            provider = mascotProvider,
                             contentDescription = "Koto",
                             modifier = GlanceModifier.size(if (isCompact) 22.dp else 28.dp)
                         )

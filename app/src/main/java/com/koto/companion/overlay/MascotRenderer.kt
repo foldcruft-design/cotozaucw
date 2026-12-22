@@ -3,7 +3,6 @@ package com.koto.companion.overlay
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -18,15 +17,18 @@ import android.os.VibratorManager
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import com.koto.companion.R
+import com.koto.companion.domain.model.CustomSkinRecord
 import com.koto.companion.domain.model.MascotPose
+import com.koto.companion.domain.model.MascotSkinSettings
 import com.koto.companion.domain.model.MascotState
+import com.koto.companion.ui.mascot.CustomSkinManager
 import kotlin.math.abs
 
 /**
- * Transparent desktop pet View rendering Koto's exact original reference sprites.
- * Zero rectangular background, zero primitive drawn facial details, full gesture support:
- * single tap, petting (purr + light haptic), drag, and long-press context menu.
+ * Transparent desktop pet View rendering ONLY the active Koto skin's sprites in memory.
+ * - Switching skins recycles previous bitmaps immediately to avoid RAM leaks.
+ * - Single-angle skins mirror horizontally cleanly when facing/walking left.
+ * - Full gesture support: single tap, petting (purr + light haptic), drag, long-press menu.
  */
 @SuppressLint("ViewConstructor")
 class MascotRenderer(
@@ -41,6 +43,7 @@ class MascotRenderer(
 ) : View(context) {
 
     private val bitmaps = mutableMapOf<MascotPose, Bitmap>()
+    private var loadedSkinKey: String = ""
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val progressBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -91,25 +94,41 @@ class MascotRenderer(
 
     init {
         setBackgroundColor(0x00000000)
-        loadSprites()
+        setActiveSkin(MascotSkinSettings.DEFAULT_SKIN_ID, emptyList())
     }
 
-    private fun loadSprites() {
-        val mapping = mapOf(
-            MascotPose.FRONT to R.drawable.koto_front,
-            MascotPose.THREE_QUARTER_RIGHT to R.drawable.koto_three_quarter,
-            MascotPose.THREE_QUARTER_LEFT to R.drawable.koto_three_quarter_left,
-            MascotPose.SIDE_RIGHT to R.drawable.koto_side_right,
-            MascotPose.SIDE_LEFT to R.drawable.koto_side_left,
-            MascotPose.BACK to R.drawable.koto_back,
-            MascotPose.BACK_THREE_QUARTER to R.drawable.koto_back_three_quarter
+    /**
+     * Loads ONLY the active skin's bitmaps and immediately recycles any previously loaded skin.
+     */
+    fun setActiveSkin(skinId: String, customSkins: List<CustomSkinRecord>) {
+        val normalizedId = skinId.trim().lowercase().ifEmpty { MascotSkinSettings.DEFAULT_SKIN_ID }
+        val skinKey = "$normalizedId:${customSkins.firstOrNull { it.id == normalizedId }?.importedAtMs ?: 0L}"
+        if (skinKey == loadedSkinKey && bitmaps.isNotEmpty()) return
+
+        recycleBitmaps()
+        loadedSkinKey = skinKey
+
+        val posesToLoad = listOf(
+            MascotPose.FRONT,
+            MascotPose.THREE_QUARTER_RIGHT,
+            MascotPose.THREE_QUARTER_LEFT,
+            MascotPose.SIDE_RIGHT,
+            MascotPose.SIDE_LEFT,
+            MascotPose.BACK,
+            MascotPose.BACK_THREE_QUARTER
         )
-        mapping.forEach { (pose, resId) ->
-            BitmapFactory.decodeResource(resources, resId)?.let { bmp ->
-                bitmaps[pose] = bmp
-            }
+        // Load distinct poses for the active skin; single-angle skins only decode front + mirrored left
+        val front = CustomSkinManager.loadActiveSpriteBitmap(context, normalizedId, MascotPose.FRONT, customSkins, maxDimPx = 384)
+        if (front != null) bitmaps[MascotPose.FRONT] = front
+
+        posesToLoad.drop(1).forEach { pose ->
+            val bmp = CustomSkinManager.loadActiveSpriteBitmap(context, normalizedId, pose, customSkins, maxDimPx = 384)
+            if (bmp != null) bitmaps[pose] = bmp
         }
+        invalidate()
     }
+
+    fun getCurrentFrontBitmap(): Bitmap? = bitmaps[MascotPose.FRONT]?.takeIf { !it.isRecycled }
 
     fun updateFrame(transform: AnimationController.FrameTransform) {
         currentTransform = transform
@@ -122,7 +141,9 @@ class MascotRenderer(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val sprite = bitmaps[currentTransform.pose] ?: bitmaps[MascotPose.FRONT] ?: return
+        val sprite = bitmaps[currentTransform.pose]?.takeIf { !it.isRecycled }
+            ?: bitmaps[MascotPose.FRONT]?.takeIf { !it.isRecycled }
+            ?: return
 
         // Soft contact shadow directly under Koto's paws (no rectangular card!)
         val shadowRadiusX = w * 0.30f
@@ -139,7 +160,6 @@ class MascotRenderer(
         canvas.drawCircle(w * 0.5f, h * 0.91f, shadowRadiusX, shadowPaint)
         canvas.restore()
 
-        // Optional clean circular progress arc when Agent Engine is actively running
         val prog = agentProgress
         if (prog != null && prog > 0f) {
             val pad = w * 0.045f
@@ -148,7 +168,6 @@ class MascotRenderer(
             canvas.drawArc(arcRect, -90f, prog.coerceIn(0f, 1f) * 360f, false, progressFgPaint)
         }
 
-        // Uniform proportional sprite draw pivoted near Koto's bottom paws
         val padX = w * 0.06f
         val padY = h * 0.06f
         dstRect.set(padX, padY, w - padX, h - padY * 0.7f)
@@ -184,7 +203,6 @@ class MascotRenderer(
                 lastRawX = event.rawX
                 lastRawY = event.rawY
 
-                // Horizontal gentle rub across upper half = petting/purring!
                 val inHeadZone = event.y < height * 0.62f
                 if (inHeadZone && abs(stepDx) > 2f && abs(totalDy) < touchSlop * 2.5f && !isDragging) {
                     petStrokeAccum += abs(stepDx)
@@ -245,9 +263,14 @@ class MascotRenderer(
         }
     }
 
-    fun release() {
-        longPressHandler.removeCallbacksAndMessages(null)
+    private fun recycleBitmaps() {
         bitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
         bitmaps.clear()
+    }
+
+    fun release() {
+        longPressHandler.removeCallbacksAndMessages(null)
+        recycleBitmaps()
+        loadedSkinKey = ""
     }
 }
