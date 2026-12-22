@@ -86,7 +86,7 @@ data class MascotSkinSettings(
         favoriteSkinIds = favoriteSkinIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
         previewScale = previewScale.coerceIn(MIN_PREVIEW_SCALE, MAX_PREVIEW_SCALE),
         customSkins = customSkins
-            .filter { it.id.isNotBlank() && it.dirName.isNotBlank() && isSafeDirName(it.dirName) }
+            .filter { it.id.isNotBlank() && it.dirName.isNotBlank() && MascotSkinRules.isSafeDirName(it.dirName) }
             .distinctBy { it.id }
     )
 

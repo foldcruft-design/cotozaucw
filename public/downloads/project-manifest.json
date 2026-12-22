@@ -1,8 +1,8 @@
 {
   "name": "koto-android-companion.zip",
-  "sizeBytes": 14357546,
+  "sizeBytes": 14357676,
   "fileCount": 178,
-  "sha256": "9576adce7193dd98cd93a509b1536adc442de5a3666a1e6b037cc3e3342deda6",
+  "sha256": "ed9fc1c4a734945aea5299f35351b9ce59096b28c78fe2e50ce54e755b31b760",
   "llamaCppTag": "b5401",
   "roomVersion": 7,
   "hasGithubWorkflows": true,
@@ -16,5 +16,5 @@
   "mascotSkinSprites": 14,
   "builtInSkinsCount": 10,
   "designSystem": "Koto Prism Liquid Glass (Convex AGSL SDF + RGB Aberration + Skins Gallery)",
-  "updatedAt": "2026-12-22T14:36:43Z"
+  "updatedAt": "2026-12-22T15:15:36Z"
 }

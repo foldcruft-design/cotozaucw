@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -141,6 +142,13 @@ fun SkinsGalleryScreen(
     }
     val allSkins = remember(skinSettings.customSkins) {
         MascotSkinCatalog.allSkins(skinSettings.customSkins)
+    }
+    val activeSpec = remember(effectiveSkinId, allSkins) {
+        allSkins.firstOrNull { it.id == effectiveSkinId } ?: allSkins.first()
+    }
+    val rawActiveAccent = Color(activeSpec.accentArgb.toInt())
+    val activeAccent = remember(rawActiveAccent, g.isDark) {
+        if (g.isDark) rawActiveAccent else lerp(rawActiveAccent, Color(0xFF1E242D), 0.42f)
     }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -219,9 +227,6 @@ fun SkinsGalleryScreen(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
                         )
-                        val activeSpec = remember(effectiveSkinId, allSkins) {
-                            allSkins.firstOrNull { it.id == effectiveSkinId } ?: allSkins.first()
-                        }
                         Text(
                             text = if (skinSettings.autoByTimeOfDay) "Авто · ${activeSpec.name}" else "Активен · ${activeSpec.name}",
                             style = MaterialTheme.typography.labelSmall,
@@ -259,7 +264,7 @@ fun SkinsGalleryScreen(
                             Icon(
                                 Icons.Outlined.Tune,
                                 contentDescription = "Опции скинов",
-                                tint = if (showOptionsRow) g.accent else g.textPrimary,
+                                tint = if (showOptionsRow) activeAccent else g.textPrimary,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -330,12 +335,12 @@ fun SkinsGalleryScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (isSelected) g.accent.copy(alpha = 0.22f)
+                                    if (isSelected) rawActiveAccent.copy(alpha = if (g.isDark) 0.24f else 0.18f)
                                     else Color.White.copy(alpha = if (g.isDark) 0.08f else 0.36f)
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (isSelected) g.accent.copy(alpha = 0.65f) else g.glassBorder.copy(alpha = 0.55f),
+                                    color = if (isSelected) activeAccent.copy(alpha = 0.72f) else g.glassBorder.copy(alpha = 0.55f),
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable { selectedCategory = cat }
@@ -388,18 +393,32 @@ fun SkinsGalleryScreen(
                         padding = PaddingValues(KotoSpacing.md)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SettingToggleRow(
-                                title = "Автосмена по времени суток",
-                                subtitle = "Утром Snow, днём Business, вечером Cozy, ночью Dark",
-                                checked = skinSettings.autoByTimeOfDay,
-                                onCheckedChange = { vm.setSkinAutoByTime(it) }
-                            )
-                            SettingToggleRow(
-                                title = "Отключить анимации маскота",
-                                subtitle = "Экономия заряда и статичный вид котика",
-                                checked = skinSettings.animationsDisabled,
-                                onCheckedChange = { vm.setSkinAnimationsDisabled(it) }
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SettingToggleRow(
+                                    label = "Автосмена по времени суток",
+                                    checked = skinSettings.autoByTimeOfDay,
+                                    onCheckedChange = { vm.setSkinAutoByTime(it) }
+                                )
+                                Text(
+                                    text = "Утром Snow, днём Business, вечером Cozy, ночью Dark",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = g.textSecondary,
+                                    maxLines = 2
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SettingToggleRow(
+                                    label = "Отключить анимации маскота",
+                                    checked = skinSettings.animationsDisabled,
+                                    onCheckedChange = { vm.setSkinAnimationsDisabled(it) }
+                                )
+                                Text(
+                                    text = "Экономия заряда и статичный вид котика",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = g.textSecondary,
+                                    maxLines = 2
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -496,7 +515,7 @@ fun SkinsGalleryScreen(
                         Text(
                             text = "Вернуть стандартный",
                             style = MaterialTheme.typography.labelSmall,
-                            color = g.accent,
+                            color = activeAccent,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))

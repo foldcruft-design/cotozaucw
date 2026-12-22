@@ -83,7 +83,7 @@ object CustomSkinManager {
     }
 
     fun importFromUri(context: Context, uri: Uri, customName: String? = null): SkinImportResult {
-        return runCatching {
+        return try {
             val displayName = resolveDisplayName(context, uri)
             val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
             val ext = displayName.substringAfterLast('.', "").lowercase()
@@ -108,15 +108,15 @@ object CustomSkinManager {
                 savedPoses.addAll(imported)
             } else {
                 val bytes = readCappedBytes(context, uri, MAX_SINGLE_FILE_BYTES)
-                    ?: run {
-                        targetDir.deleteRecursively()
-                        return SkinImportResult.Failure("Файл слишком большой (макс. 12 МБ) или не читается")
-                    }
+                if (bytes == null) {
+                    targetDir.deleteRecursively()
+                    return SkinImportResult.Failure("Файл слишком большой (макс. 12 МБ) или не читается")
+                }
                 val bmp = decodeDownsampledBytes(bytes, MAX_SPRITE_DIM_PX)
-                    ?: run {
-                        targetDir.deleteRecursively()
-                        return SkinImportResult.Failure("Поддерживаются только корректные PNG, WebP или ZIP")
-                    }
+                if (bmp == null) {
+                    targetDir.deleteRecursively()
+                    return SkinImportResult.Failure("Поддерживаются только корректные PNG, WebP или ZIP")
+                }
                 val saved = writeNormalizedPng(bmp, File(targetDir, "${MascotPose.FRONT.name.lowercase()}.png"))
                 bmp.recycle()
                 if (!saved) {
@@ -144,7 +144,7 @@ object CustomSkinManager {
                 importedAtMs = System.currentTimeMillis()
             )
             SkinImportResult.Success(record)
-        }.getOrElse { err ->
+        } catch (err: Exception) {
             SkinImportResult.Failure(err.message ?: "Ошибка импорта скина")
         }
     }
@@ -180,7 +180,8 @@ object CustomSkinManager {
                         zis.closeEntry()
                         break
                     }
-                    val data = readStreamCapped(zis, remaining) ?: run {
+                    val data = readStreamCapped(zis, remaining)
+                    if (data == null) {
                         zis.closeEntry()
                         continue
                     }
