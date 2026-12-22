@@ -261,13 +261,12 @@ fun LiquidGlassNavigation(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // Soft optical fade gradient behind dock so scrolling text never competes with labels
+                // Ultra-light edge feather so live wallpaper & scrolling content refract clearly through the dock
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            (if (g.isAmoled) Color.Black else g.bgBottom).copy(alpha = if (g.isDark) 0.56f else 0.68f),
-                            (if (g.isAmoled) Color.Black else g.bgBottom).copy(alpha = if (g.isDark) 0.84f else 0.88f)
+                            (if (g.isAmoled) Color.Black else g.bgBottom).copy(alpha = if (g.isDark) 0.14f else 0.10f)
                         )
                     )
                 )
@@ -279,12 +278,19 @@ fun LiquidGlassNavigation(
                 .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm + 2.dp),
             contentAlignment = Alignment.Center
         ) {
+            val dockMaterial = if (g.isAmoled) {
+                LiquidGlassMaterial.AMOLED
+            } else {
+                LiquidGlassMaterial.fromName(cfg.materialPreset)
+            }
             LiquidGlassContainer(
                 modifier = Modifier.fillMaxWidth(),
-                material = if (g.isAmoled) LiquidGlassMaterial.AMOLED else LiquidGlassMaterial.CLEAR,
-                cornerRadius = 29.dp,
+                material = dockMaterial,
+                cornerRadius = 30.dp,
                 sampleBackdrop = true,
-                opacityScale = if (g.isDark) 1.02f else 1.06f,
+                opacityScale = if (g.isDark) 0.90f else 0.92f,
+                refractionBoost = 1.15f,
+                thicknessBoost = 1.12f,
                 padding = PaddingValues(KotoSpacing.xs + 2.dp)
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -294,17 +300,17 @@ fun LiquidGlassNavigation(
                     val animatedPosition by animateFloatAsState(
                         targetValue = clampedTarget.toFloat(),
                         animationSpec = if (allowMotion) {
-                            spring(stiffness = 380f, dampingRatio = 0.72f)
+                            spring(stiffness = 340f, dampingRatio = 0.68f)
                         } else tween(0),
                         label = "dockLiquidPos"
                     )
                     // Liquid droplet horizontal stretch & slight vertical squash while travelling
                     val travelDelta = (animatedPosition - kotlin.math.floor(animatedPosition.toDouble()).toFloat())
-                    val stretchX = if (allowMotion) LiquidGlassMorphEngine.pillStretchFactor(travelDelta, 0.24f) else 1f
+                    val stretchX = if (allowMotion) LiquidGlassMorphEngine.pillStretchFactor(travelDelta, 0.30f) else 1f
                     val squashY = if (allowMotion) LiquidGlassMorphEngine.pillSquashScaleY(stretchX) else 1f
                     val indicatorOffset = itemWidth * animatedPosition
 
-                    // Single fluid optical indicator pill
+                    // Transparent volumetric liquid lens pill (refractive rim, clear core, soft caustic glow)
                     Box(
                         modifier = Modifier
                             .offset(x = indicatorOffset)
@@ -315,24 +321,28 @@ fun LiquidGlassNavigation(
                                 scaleX = stretchX
                                 scaleY = squashY
                             }
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(23.dp))
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        if (g.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.94f),
-                                        if (g.isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE4EAF1).copy(alpha = 0.78f)
+                                        Color.White.copy(alpha = if (g.isDark) 0.24f else 0.56f),
+                                        Color.White.copy(alpha = if (g.isDark) 0.06f else 0.16f),
+                                        Color.White.copy(alpha = if (g.isDark) 0.14f else 0.34f)
                                     )
                                 )
                             )
                             .border(
-                                if (cfg.highContrast) 1.2.dp else 0.85.dp,
-                                Brush.verticalGradient(
+                                if (cfg.highContrast) 1.3.dp else 1.0.dp,
+                                Brush.linearGradient(
                                     listOf(
-                                        if (cfg.highContrast) g.textPrimary.copy(alpha = 0.55f) else g.glassHighlight,
-                                        g.glassBorder
+                                        Color.White.copy(alpha = if (g.isDark) 0.62f else 0.94f),
+                                        if (cfg.prismRainbowsEnabled && !cfg.highContrast) Color(0xFFB6E0FF).copy(alpha = 0.52f)
+                                        else g.glassBorder,
+                                        if (cfg.prismRainbowsEnabled && !cfg.highContrast) Color(0xFFFFCEE6).copy(alpha = 0.42f)
+                                        else Color.White.copy(alpha = 0.22f)
                                     )
                                 ),
-                                RoundedCornerShape(22.dp)
+                                RoundedCornerShape(23.dp)
                             )
                     )
 

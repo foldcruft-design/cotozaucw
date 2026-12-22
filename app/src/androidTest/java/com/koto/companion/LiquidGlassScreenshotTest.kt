@@ -170,6 +170,46 @@ class LiquidGlassScreenshotTest {
         }
     }
 
+    @Test
+    fun capturePrismLensOverGrid() {
+        composeRule.setContent {
+            KotoTheme(
+                mode = AppThemeMode.DARK,
+                glassSettings = LiquidGlassSettings(
+                    materialPreset = "PRISM",
+                    refractionStrength = 1.0f,
+                    lensThickness = 1.1f,
+                    dispersionStrength = 0.9f,
+                    prismRainbowsEnabled = true
+                )
+            ) {
+                val backdropState = rememberLiquidGlassBackdropState(quality = LiquidGlassQuality.ULTRA)
+                GlassSceneFixture(
+                    tag = "prism_grid",
+                    mode = AppThemeMode.DARK,
+                    backdropState = backdropState,
+                    card = ModelCardData(
+                        id = "qwen3",
+                        title = "Qwen3",
+                        subtitle = "qwen3-1.7b",
+                        description = "Проверка преломления линий и текста сквозь Prism Glass.",
+                        brandKey = ModelBrandIconResolver.BrandKey.QWEN,
+                        supportsTools = true
+                    ),
+                    destinations = listOf(
+                        DockDestination("Koto", Icons.Outlined.Home),
+                        DockDestination("Чат", Icons.Outlined.ChatBubbleOutline),
+                        DockDestination("Дела", Icons.Outlined.Dashboard),
+                        DockDestination("ИИ", Icons.Outlined.AutoAwesome),
+                        DockDestination("Опции", Icons.Outlined.Settings)
+                    )
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        saveScreenshot("prism_grid", "prism_grid_dark.png")
+    }
+
     @Composable
     private fun GlassSceneFixture(
         tag: String,
@@ -187,6 +227,7 @@ class LiquidGlassScreenshotTest {
             LiquidGlassBackdropProvider(
                 backdropState = backdropState,
                 backdropContent = {
+                    com.koto.companion.ui.glass.LiquidGlassWallpaperLayer()
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

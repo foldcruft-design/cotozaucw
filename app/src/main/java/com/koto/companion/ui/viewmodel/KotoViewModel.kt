@@ -430,6 +430,52 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Copies a user-selected gallery image into internal app storage (downscaled to max 1920px)
+     * so custom backgrounds remain available offline even if the original photo or URI grant changes.
+     */
+    fun saveCustomBackgroundFromUri(uri: Uri) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val app = getApplication<Application>()
+                val resolver = app.contentResolver
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxSide / (sample * 2) >= 1600) sample *= 2
+                val decoded = resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(
+                        stream,
+                        null,
+                        android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                        }
+                    )
+                } ?: error("Не удалось открыть выбранное изображение")
+
+                val targetFile = java.io.File(app.filesDir, "koto_custom_bg.jpg")
+                java.io.FileOutputStream(targetFile).use { out ->
+                    decoded.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                decoded.recycle()
+
+                settingsStore.saveLiquidGlassSettings(
+                    liquidGlassSettings.value.copy(
+                        backgroundPreset = com.koto.companion.domain.model.GlassBackgroundPreset.CUSTOM_GALLERY.name,
+                        customBackgroundPath = targetFile.absolutePath
+                    )
+                )
+                _statusBanner.value = "Фон из галереи сохранён"
+            }.onFailure { err ->
+                _chatError.value = err.message ?: "Не удалось сохранить фон из галереи"
+            }
+        }
+    }
+
     fun attachUri(uri: Uri) {
         viewModelScope.launch {
             safManager.readAttachment(uri).fold(

@@ -1082,25 +1082,91 @@ class KotoCoreTests {
     }
 
     @Test
-    fun liquidGlassMaterialsAndSettings_coverFivePresetsAndAccessibilityNormalization() {
+    fun liquidGlassMaterialsAndSettings_coverSixPresetsAndOpticalNormalization() {
         val materials = com.koto.companion.ui.glass.LiquidGlassMaterial.entries
-        assertEquals(5, materials.size)
+        assertEquals(6, materials.size)
+        assertTrue(materials.contains(com.koto.companion.ui.glass.LiquidGlassMaterial.PRISM))
+        assertEquals(
+            com.koto.companion.ui.glass.LiquidGlassMaterial.PRISM,
+            com.koto.companion.ui.glass.LiquidGlassMaterial.fromName("prism")
+        )
         val opticalSignatures = materials.map { it.baseOpacity to it.refractionStrength }.toSet()
-        assertEquals(5, opticalSignatures.size)
+        assertEquals(6, opticalSignatures.size)
 
         val normalized = LiquidGlassSettings(
+            refractionStrength = 9.0f,
+            lensThickness = 0.01f,
+            saturation = 5.0f,
+            dispersionStrength = -1.0f,
+            backgroundDimAlpha = 0.99f,
+            prismRainbowsEnabled = false,
+            materialPreset = "invalid_mat",
+            backgroundPreset = "invalid_bg",
             highContrast = true,
             reducedTransparency = true,
             reducedMotion = true,
             qualityPreference = "invalid_tier"
         ).normalized()
+        assertEquals(LiquidGlassSettings.MAX_REFRACTION_STRENGTH, normalized.refractionStrength, 1e-4f)
+        assertEquals(LiquidGlassSettings.MIN_LENS_THICKNESS, normalized.lensThickness, 1e-4f)
+        assertEquals(LiquidGlassSettings.MAX_SATURATION, normalized.saturation, 1e-4f)
+        assertEquals(LiquidGlassSettings.MIN_DISPERSION_STRENGTH, normalized.dispersionStrength, 1e-4f)
+        assertEquals(LiquidGlassSettings.MAX_BACKGROUND_DIM, normalized.backgroundDimAlpha, 1e-4f)
+        assertFalse(normalized.prismRainbowsEnabled)
+        assertEquals(LiquidGlassSettings.DEFAULT_MATERIAL_PRESET, normalized.materialPreset)
+        assertEquals(LiquidGlassSettings.DEFAULT_BACKGROUND_PRESET, normalized.backgroundPreset)
         assertTrue(normalized.highContrast)
         assertTrue(normalized.reducedTransparency)
         assertTrue(normalized.reducedMotion)
         assertEquals(LiquidGlassSettings.DEFAULT_QUALITY_PREF, normalized.qualityPreference)
 
-        val kept = LiquidGlassSettings(qualityPreference = "balanced").normalized()
+        val kept = LiquidGlassSettings(
+            qualityPreference = "balanced",
+            materialPreset = "prism",
+            backgroundPreset = "water_reflections"
+        ).normalized()
         assertEquals("BALANCED", kept.qualityPreference)
+        assertEquals("PRISM", kept.materialPreset)
+        assertEquals("WATER_REFLECTIONS", kept.backgroundPreset)
+    }
+
+    @Test
+    fun liquidGlassBackgroundResolver_mapsAllOfflineWallpapersAndFallback() {
+        val resolver = com.koto.companion.ui.glass.LiquidGlassBackgroundResolver
+        val bundled = listOf(
+            com.koto.companion.domain.model.GlassBackgroundPreset.SILVER_ABSTRACT,
+            com.koto.companion.domain.model.GlassBackgroundPreset.FLORAL_MACRO,
+            com.koto.companion.domain.model.GlassBackgroundPreset.DARK_FOREST,
+            com.koto.companion.domain.model.GlassBackgroundPreset.WATER_REFLECTIONS,
+            com.koto.companion.domain.model.GlassBackgroundPreset.MONO_MINIMAL,
+            com.koto.companion.domain.model.GlassBackgroundPreset.NATURE_GRADIENT
+        )
+        bundled.forEach { preset ->
+            val res = resolver.drawableResFor(preset)
+            assertNotNull("Expected offline drawable for $preset", res)
+            assertTrue(res!! != 0)
+        }
+        assertEquals(
+            null,
+            resolver.drawableResFor(com.koto.companion.domain.model.GlassBackgroundPreset.ADAPTIVE_GRADIENT)
+        )
+        assertEquals(
+            null,
+            resolver.drawableResFor(com.koto.companion.domain.model.GlassBackgroundPreset.CUSTOM_GALLERY)
+        )
+        assertEquals(
+            com.koto.companion.domain.model.GlassBackgroundPreset.SILVER_ABSTRACT,
+            resolver.parsePreset("unknown_value")
+        )
+    }
+
+    @Test
+    fun liquidGlassShaderCache_allocatesUniqueInstanceKeys() {
+        val k1 = com.koto.companion.ui.glass.LiquidGlassShaderCache.allocateInstanceKey("lens")
+        val k2 = com.koto.companion.ui.glass.LiquidGlassShaderCache.allocateInstanceKey("lens")
+        assertTrue(k1 != k2)
+        assertTrue(com.koto.companion.ui.glass.LiquidGlassShader.REFRACTION_AGSL.contains("uPrismEnabled"))
+        assertTrue(com.koto.companion.ui.glass.LiquidGlassShader.REFRACTION_AGSL.contains("uDispersion"))
     }
 
     @Test

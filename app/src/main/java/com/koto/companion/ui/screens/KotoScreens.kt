@@ -147,7 +147,24 @@ import com.koto.companion.ui.theme.KotoSpacing
 import com.koto.companion.ui.theme.LocalKotoGlass
 import com.koto.companion.ui.viewmodel.KotoViewModel
 import kotlinx.coroutines.flow.first
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.koto.companion.domain.model.GlassBackgroundPreset
+import com.koto.companion.ui.glass.LiquidGlassBackgroundResolver
+import com.koto.companion.ui.glass.LiquidGlassContainer
+import com.koto.companion.ui.glass.LiquidGlassMaterial
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -158,184 +175,574 @@ fun HomeCompanionScreen(
     onOpenTools: () -> Unit,
     onOpenWidgets: () -> Unit,
     onOpenModels: () -> Unit = {},
-    onOpenWorkspace: () -> Unit = {}
+    onOpenWorkspace: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenGlassPreview: () -> Unit = {},
+    onRequestMic: (() -> Unit) -> Unit = {},
+    onSendQuickPrompt: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val g = LocalKotoGlass.current
     val mascotState by vm.mascotState.collectAsState()
     val isSpeaking by vm.voiceEngine.isSpeaking.collectAsState()
+    val isListening by vm.voiceEngine.isListening.collectAsState()
     val overlay by vm.overlaySettings.collectAsState()
     val agentSnap by vm.agentSnapshot.collectAsState()
     val activeProvider by vm.activeProvider.collectAsState()
+    val activeModelLabel by vm.activeModelLabel.collectAsState()
+    val localRuntime by vm.localRuntimeState.collectAsState()
+    val tasks by vm.tasks.collectAsState()
     val canDraw = Settings.canDrawOverlays(context)
+
+    var quickPrompt by remember { mutableStateOf("") }
+    var showTopMenu by remember { mutableStateOf(false) }
+    var showMascotControls by remember { mutableStateOf(false) }
+
+    val upcomingTasks = remember(tasks) {
+        tasks.filter { !it.isDone }
+            .sortedWith(compareBy<com.koto.companion.data.local.TaskEntity> { it.dueAtMillis ?: Long.MAX_VALUE }.thenByDescending { it.createdAt })
+            .take(3)
+    }
+
+    val greeting = remember {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when (hour) {
+            in 5..11 -> "Доброе утро"
+            in 12..17 -> "Добрый день"
+            in 18..22 -> "Добрый вечер"
+            else -> "Доброй ночи"
+        }
+    }
+
+    val modelBadgeLabel = remember(localRuntime.loadedModelName, activeModelLabel, activeProvider) {
+        localRuntime.loadedModelName.takeIf { it.isNotBlank() }?.let { "Локально · $it" }
+            ?: activeModelLabel.takeIf { it.isNotBlank() }
+            ?: activeProvider.displayName
+    }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val measuredDockDp = LocalMeasuredDockHeightDp.current
-    val dockBottom = maxOf(measuredDockDp.dp, navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp) + KotoSpacing.lg
+    val dockBottom = maxOf(
+        measuredDockDp.dp,
+        navBarBottom + (ChatInsetsMath.FLOATING_DOCK_HEIGHT_DP + ChatInsetsMath.FLOATING_DOCK_VERTICAL_MARGIN_DP * 2).dp
+    ) + KotoSpacing.lg
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = KotoSpacing.lg + 4.dp, end = KotoSpacing.lg + 4.dp, top = KotoSpacing.lg, bottom = dockBottom),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // Minimal top row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Koto",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = g.textPrimary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                KotoStatusIndicator(
-                    label = if (agentSnap.isRunning) agentSnap.statusLabel else mascotState.label,
-                    active = overlay.enabled || agentSnap.isRunning
-                )
-            }
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val availableHeight = maxHeight
+        val adaptiveStageHeight = (availableHeight * 0.30f).coerceIn(176.dp, 242.dp)
+        val adaptiveMascotSize = (adaptiveStageHeight * 0.90f).coerceIn(156.dp, 214.dp)
 
-        // Open, borderless interactive stage centered on Koto
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(310.dp)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(g.ambientGlow, Color.Transparent),
-                            radius = 480f
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().imePadding(),
+            contentPadding = PaddingValues(
+                start = KotoSpacing.lg,
+                end = KotoSpacing.lg,
+                top = KotoSpacing.sm,
+                bottom = dockBottom
+            ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Compact optical top bar with brand name, active model status & glass settings menu
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Koto",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = g.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                KotoMascotView(
-                    state = mascotState,
-                    isSpeaking = isSpeaking,
-                    agentProgress = if (agentSnap.isRunning) agentSnap.progress else null,
-                    batterySaver = overlay.batterySaver,
-                    size = 264.dp,
-                    onTap = { vm.onMascotTap() },
-                    onPet = { vm.onMascotPet() }
-                )
-            }
-        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (localRuntime.loadedModelId != null || overlay.enabled) Color(0xFF28C76F) else g.textTertiary)
+                            )
+                            Text(
+                                text = modelBadgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = g.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-        // Quiet subtitle — zero technical clutter
-        item {
-            Text(
-                text = if (overlay.enabled) "Живёт на рабочем столе · ${activeProvider.displayName}"
-                else "Нажмите или погладьте · ${activeProvider.displayName}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = g.textSecondary,
-                maxLines = 2
-            )
-        }
-
-        // Primary action: Launch Koto onto Android Desktop
-        item {
-            KotoPrimaryButton(
-                text = when {
-                    !canDraw -> "Разрешить поверх экрана"
-                    overlay.enabled -> "Остановить на рабочем столе"
-                    else -> "Запустить на рабочем столе"
-                },
-                icon = Icons.Outlined.Layers,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    if (!canDraw) {
-                        openOverlayPermissionSettings(context)
-                    } else {
-                        vm.updateOverlaySettings(overlay.copy(enabled = !overlay.enabled))
+                    Box {
+                        LiquidGlassContainer(
+                            material = LiquidGlassMaterial.CLEAR,
+                            cornerRadius = 18.dp,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            onClick = { showTopMenu = true }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Меню настроек",
+                                    tint = g.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Меню",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = g.textPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showTopMenu,
+                            onDismissRequest = { showTopMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Настройки и темы") },
+                                leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onOpenSettings()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Тест-стенд стекла") },
+                                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onOpenGlassPreview()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Параметры маскота") },
+                                leadingIcon = { Icon(Icons.Outlined.Layers, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    showMascotControls = !showMascotControls
+                                }
+                            )
+                        }
                     }
                 }
-            )
-        }
-
-        // Compact 4-action row with zero word wrapping
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KotoSecondaryButton(
-                    text = "Чат",
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenChat
-                )
-                KotoSecondaryButton(
-                    text = "Задачи",
-                    icon = Icons.Outlined.AutoMode,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenTools
-                )
             }
-        }
 
-        item {
-            KotoSecondaryButton(
-                text = "Виджеты Koto Glass",
-                icon = Icons.Outlined.Widgets,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onOpenWidgets
-            )
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KotoSecondaryButton(
-                    text = "Модели",
-                    icon = Icons.Outlined.Layers,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenModels
-                )
-                KotoSecondaryButton(
-                    text = "Workspace",
-                    icon = Icons.Outlined.FolderOpen,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenWorkspace
-                )
+            // 2. Adaptive open mascot stage preserving original fur, sprites & breathing/blinking/ear-wiggle motion
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(adaptiveStageHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KotoMascotView(
+                        state = mascotState,
+                        isSpeaking = isSpeaking,
+                        agentProgress = if (agentSnap.isRunning) agentSnap.progress else null,
+                        batterySaver = overlay.batterySaver,
+                        size = adaptiveMascotSize,
+                        onTap = { vm.onMascotTap() },
+                        onPet = { vm.onMascotPet() }
+                    )
+                }
             }
-        }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                KotoSecondaryButton(
-                    text = if (mascotState == MascotState.SLEEP) "Разбудить" else "Сон",
-                    icon = Icons.Outlined.Nightlight,
-                    active = mascotState == MascotState.SLEEP,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        vm.setMascotState(
-                            if (mascotState == MascotState.SLEEP) MascotState.WAKE else MascotState.SLEEP,
-                            if (mascotState == MascotState.SLEEP) 1400 else null
+            // 3. Compact greeting
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "$greeting! Чем помочь?",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = g.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (agentSnap.isRunning) agentSnap.statusLabel
+                        else if (overlay.enabled) "Живёт на рабочем столе · нажмите, чтобы погладить"
+                        else "Нажмите на Koto или задайте вопрос ниже",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = g.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // 4. Glass Quick Input capsule with voice input
+            item {
+                LiquidGlassContainer(
+                    modifier = Modifier.fillMaxWidth(),
+                    material = if (g.isAmoled) LiquidGlassMaterial.AMOLED else LiquidGlassMaterial.PRISM,
+                    cornerRadius = 26.dp,
+                    padding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    LiquidGlassTextField(
+                        value = quickPrompt,
+                        onValueChange = { quickPrompt = it },
+                        placeholder = "Спросить или поручить Koto…",
+                        singleLine = true,
+                        maxLines = 1,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        trailingIcon = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (isListening) {
+                                            vm.voiceEngine.stopListening()
+                                        } else {
+                                            onRequestMic {
+                                                vm.voiceEngine.startListening { recognized ->
+                                                    quickPrompt = recognized
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isListening) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+                                        contentDescription = "Голосовой ввод",
+                                        tint = if (isListening) Color(0xFFFF5A5F) else g.textPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val q = quickPrompt.trim()
+                                        if (q.isNotEmpty()) {
+                                            quickPrompt = ""
+                                            onSendQuickPrompt(q)
+                                        } else {
+                                            onOpenChat()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (quickPrompt.isNotBlank()) g.buttonPrimaryBg else g.glassSurfaceStrong)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = "Отправить",
+                                        tint = if (quickPrompt.isNotBlank()) g.buttonPrimaryFg else g.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            // 5. Adaptive 2x2 interactive Quick Actions grid
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HomeQuickActionTile(
+                            title = "Виджеты",
+                            subtitle = "Koto Glass",
+                            icon = Icons.Outlined.Widgets,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenWidgets
+                        )
+                        HomeQuickActionTile(
+                            title = "Проекты",
+                            subtitle = "Файлы SAF",
+                            icon = Icons.Outlined.FolderOpen,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenWorkspace
                         )
                     }
-                )
-                KotoSecondaryButton(
-                    text = "Размер ${(overlay.scale * 100).toInt()}%",
-                    icon = Icons.Outlined.ZoomIn,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val nextScale = when {
-                            overlay.scale < 0.90f -> 1.0f
-                            overlay.scale < 1.15f -> 1.25f
-                            else -> 0.78f
-                        }
-                        vm.updateOverlaySettings(overlay.copy(scale = nextScale))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HomeQuickActionTile(
+                            title = "Модели ИИ",
+                            subtitle = if (localRuntime.loadedModelId != null) "Локальная активна" else activeProvider.shortCode,
+                            icon = Icons.Outlined.Hub,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenModels
+                        )
+                        HomeQuickActionTile(
+                            title = "Мои дела",
+                            subtitle = if (upcomingTasks.isEmpty()) "Задачи и заметки" else "Активно: ${tasks.count { !it.isDone }}",
+                            icon = Icons.Outlined.CheckCircleOutline,
+                            modifier = Modifier.weight(1f),
+                            onClick = onOpenTools
+                        )
                     }
+                }
+            }
+
+            // 6. Real upcoming tasks & reminders (strictly hidden when empty — zero fake data)
+            if (upcomingTasks.isNotEmpty()) {
+                item {
+                    KotoGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        padding = PaddingValues(KotoSpacing.md),
+                        onClick = onOpenTools
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Ближайшие задачи",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = g.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Все →",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = g.textSecondary
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale("ru")) }
+                        upcomingTasks.forEachIndexed { idx, task ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = g.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = task.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = g.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                task.dueAtMillis?.let { due ->
+                                    Text(
+                                        text = dateFmt.format(Date(due)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = g.textTertiary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (idx < upcomingTasks.lastIndex) {
+                                HorizontalDivider(color = g.divider, thickness = 0.5.dp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Compact desktop mascot control panel (replaces giant white button)
+            item {
+                KotoGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = PaddingValues(KotoSpacing.md)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Маскот на рабочем столе",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = g.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = when {
+                                    !canDraw -> "Нужно разрешение поверх других окон"
+                                    overlay.enabled -> "Активен · ${if (overlay.smartGameMode) "скрывается в играх" else "всегда видим"}"
+                                    else -> "Выключен"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = g.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (canDraw) {
+                            LiquidGlassSwitch(
+                                checked = overlay.enabled,
+                                onCheckedChange = { enabled ->
+                                    vm.updateOverlaySettings(overlay.copy(enabled = enabled))
+                                }
+                            )
+                        } else {
+                            KotoSecondaryButton(
+                                text = "Настроить",
+                                onClick = { openOverlayPermissionSettings(context) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showMascotControls = !showMascotControls }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Настройки маскота (размер, сон, игры)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = g.textSecondary
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = g.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showMascotControls) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = g.divider, thickness = 0.6.dp)
+                            Text(
+                                text = "Размер: ${(overlay.scale * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = g.textSecondary
+                            )
+                            LiquidGlassSlider(
+                                value = overlay.scale,
+                                onValueChange = { vm.updateOverlaySettings(overlay.copy(scale = it)) },
+                                valueRange = 0.65f..1.45f
+                            )
+                            Text(
+                                text = "Прозрачность: ${(overlay.opacity * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = g.textSecondary
+                            )
+                            LiquidGlassSlider(
+                                value = overlay.opacity,
+                                onValueChange = { vm.updateOverlaySettings(overlay.copy(opacity = it)) },
+                                valueRange = 0.4f..1f
+                            )
+                            SettingToggleRow("Гуляет по экрану", overlay.autonomousWalk) {
+                                vm.updateOverlaySettings(overlay.copy(autonomousWalk = it))
+                            }
+                            SettingToggleRow("Прикреплять к краям", overlay.snapToEdge) {
+                                vm.updateOverlaySettings(overlay.copy(snapToEdge = it))
+                            }
+                            SettingToggleRow("Сон при простое", overlay.sleepWhenIdle) {
+                                vm.updateOverlaySettings(overlay.copy(sleepWhenIdle = it))
+                            }
+                            SettingToggleRow("Скрывать в играх (Game Mode)", overlay.smartGameMode) {
+                                vm.updateOverlaySettings(overlay.copy(smartGameMode = it))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                KotoSecondaryButton(
+                                    text = if (mascotState == MascotState.SLEEP) "Разбудить" else "Усыпить",
+                                    icon = Icons.Outlined.Nightlight,
+                                    active = mascotState == MascotState.SLEEP,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        vm.setMascotState(
+                                            if (mascotState == MascotState.SLEEP) MascotState.WAKE else MascotState.SLEEP,
+                                            if (mascotState == MascotState.SLEEP) 1400 else null
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickActionTile(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val g = LocalKotoGlass.current
+    KotoGlassCard(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (g.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = g.textPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = g.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = g.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1626,7 +2033,11 @@ fun WorkspaceScreen(
 }
 
 @Composable
-fun SettingsMemoryScreen(vm: KotoViewModel) {
+fun SettingsMemoryScreen(
+    vm: KotoViewModel,
+    onPickCustomBackground: () -> Unit = {},
+    onOpenGlassPreview: () -> Unit = {}
+) {
     val g = LocalKotoGlass.current
     val overlay by vm.overlaySettings.collectAsState()
     val voice by vm.voiceSettings.collectAsState()
@@ -1667,8 +2078,148 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
 
         item {
             KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
-                Text("Стекло Liquid Glass", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                Text("Фон для преломления стекла", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
                 Spacer(Modifier.height(8.dp))
+                val currentPreset = LiquidGlassBackgroundResolver.parsePreset(glassSettings.backgroundPreset)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassBackgroundPreset.entries.forEach { preset ->
+                        val selected = preset == currentPreset
+                        val thumbRes = LiquidGlassBackgroundResolver.drawableResFor(preset)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(72.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (preset == GlassBackgroundPreset.CUSTOM_GALLERY) {
+                                        onPickCustomBackground()
+                                    } else {
+                                        vm.updateLiquidGlassSettings(glassSettings.copy(backgroundPreset = preset.name))
+                                    }
+                                }
+                                .padding(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 66.dp, height = 84.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (preset == GlassBackgroundPreset.ADAPTIVE_GRADIENT) {
+                                            Brush.verticalGradient(listOf(g.bgTop, g.bgBottom))
+                                        } else {
+                                            Brush.verticalGradient(listOf(g.glassSurfaceStrong, g.glassSurface))
+                                        }
+                                    )
+                                    .border(
+                                        width = if (selected) 2.dp else 0.8.dp,
+                                        color = if (selected) g.textPrimary else g.divider,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (thumbRes != null) {
+                                    Image(
+                                        painter = painterResource(thumbRes),
+                                        contentDescription = preset.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (preset == GlassBackgroundPreset.CUSTOM_GALLERY) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhotoLibrary,
+                                        contentDescription = "Выбрать фото",
+                                        tint = g.textPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = preset.label,
+                                        tint = g.textSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) g.textPrimary else g.textSecondary,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Затемнение фона для читаемости: ${(glassSettings.backgroundDimAlpha * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.backgroundDimAlpha,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(backgroundDimAlpha = it)) },
+                    valueRange = LiquidGlassSettings.MIN_BACKGROUND_DIM..LiquidGlassSettings.MAX_BACKGROUND_DIM
+                )
+            }
+        }
+
+        item {
+            KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Оптика Liquid Glass", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                    KotoSecondaryButton(
+                        text = "Тест-стенд",
+                        icon = Icons.Outlined.AutoAwesome,
+                        onClick = onOpenGlassPreview
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Материал стекла", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                Spacer(Modifier.height(6.dp))
+                KotoSegmentedBar(
+                    items = listOf(
+                        "PRISM" to "Prism",
+                        "CLEAR" to "Clear",
+                        "CRYSTAL" to "Крист.",
+                        "REGULAR" to "Обыч.",
+                        "TINTED" to "Тон"
+                    ),
+                    selectedId = glassSettings.materialPreset,
+                    onSelect = { preset ->
+                        vm.updateLiquidGlassSettings(glassSettings.copy(materialPreset = preset))
+                    }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("Интенсивность преломления: ${(glassSettings.refractionStrength * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.refractionStrength,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(refractionStrength = it)) },
+                    valueRange = LiquidGlassSettings.MIN_REFRACTION_STRENGTH..LiquidGlassSettings.MAX_REFRACTION_STRENGTH
+                )
+                Text("Толщина линзы: ${(glassSettings.lensThickness * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.lensThickness,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(lensThickness = it)) },
+                    valueRange = LiquidGlassSettings.MIN_LENS_THICKNESS..LiquidGlassSettings.MAX_LENS_THICKNESS
+                )
+                Text("Хроматическая дисперсия: ${(glassSettings.dispersionStrength * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.dispersionStrength,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(dispersionStrength = it)) },
+                    valueRange = LiquidGlassSettings.MIN_DISPERSION_STRENGTH..LiquidGlassSettings.MAX_DISPERSION_STRENGTH
+                )
+                Text("Насыщенность сквозь стекло: ${(glassSettings.saturation * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
+                LiquidGlassSlider(
+                    value = glassSettings.saturation,
+                    onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(saturation = it)) },
+                    valueRange = LiquidGlassSettings.MIN_SATURATION..LiquidGlassSettings.MAX_SATURATION
+                )
                 Text("Интенсивность размытия: ${(glassSettings.blurIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
                 LiquidGlassSlider(
                     value = glassSettings.blurIntensity,
@@ -1687,6 +2238,9 @@ fun SettingsMemoryScreen(vm: KotoViewModel) {
                     onValueChange = { vm.updateLiquidGlassSettings(glassSettings.copy(specularIntensity = it)) },
                     valueRange = LiquidGlassSettings.MIN_SPECULAR_INTENSITY..LiquidGlassSettings.MAX_SPECULAR_INTENSITY
                 )
+                SettingToggleRow("Радужные блики (Prism)", glassSettings.prismRainbowsEnabled) {
+                    vm.updateLiquidGlassSettings(glassSettings.copy(prismRainbowsEnabled = it))
+                }
                 Text("Качество рендеринга", style = MaterialTheme.typography.labelMedium, color = g.textSecondary)
                 Spacer(Modifier.height(6.dp))
                 KotoSegmentedBar(

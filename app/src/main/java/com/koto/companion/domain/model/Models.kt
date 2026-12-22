@@ -269,11 +269,31 @@ enum class AppThemeMode(val label: String) {
     AMOLED("Pure AMOLED")
 }
 
+enum class GlassBackgroundPreset(val label: String, val isDarkPreferred: Boolean) {
+    SILVER_ABSTRACT("Серебро", false),
+    FLORAL_MACRO("Цветы", false),
+    DARK_FOREST("Лес", true),
+    WATER_REFLECTIONS("Вода", true),
+    MONO_MINIMAL("Ч/Б", true),
+    NATURE_GRADIENT("Природа", false),
+    ADAPTIVE_GRADIENT("Градиент", false),
+    CUSTOM_GALLERY("Галерея", false)
+}
+
 @Serializable
 data class LiquidGlassSettings(
     val blurIntensity: Float = DEFAULT_BLUR_INTENSITY,
     val glassOpacity: Float = DEFAULT_GLASS_OPACITY,
     val specularIntensity: Float = DEFAULT_SPECULAR_INTENSITY,
+    val refractionStrength: Float = DEFAULT_REFRACTION_STRENGTH,
+    val lensThickness: Float = DEFAULT_LENS_THICKNESS,
+    val saturation: Float = DEFAULT_SATURATION,
+    val dispersionStrength: Float = DEFAULT_DISPERSION_STRENGTH,
+    val prismRainbowsEnabled: Boolean = true,
+    val materialPreset: String = DEFAULT_MATERIAL_PRESET,
+    val backgroundPreset: String = DEFAULT_BACKGROUND_PRESET,
+    val customBackgroundPath: String = "",
+    val backgroundDimAlpha: Float = DEFAULT_BACKGROUND_DIM,
     val animationsEnabled: Boolean = true,
     val batterySaverEffects: Boolean = false,
     val highContrast: Boolean = false,
@@ -285,6 +305,17 @@ data class LiquidGlassSettings(
         blurIntensity = blurIntensity.coerceIn(MIN_BLUR_INTENSITY, MAX_BLUR_INTENSITY),
         glassOpacity = glassOpacity.coerceIn(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY),
         specularIntensity = specularIntensity.coerceIn(MIN_SPECULAR_INTENSITY, MAX_SPECULAR_INTENSITY),
+        refractionStrength = refractionStrength.coerceIn(MIN_REFRACTION_STRENGTH, MAX_REFRACTION_STRENGTH),
+        lensThickness = lensThickness.coerceIn(MIN_LENS_THICKNESS, MAX_LENS_THICKNESS),
+        saturation = saturation.coerceIn(MIN_SATURATION, MAX_SATURATION),
+        dispersionStrength = dispersionStrength.coerceIn(MIN_DISPERSION_STRENGTH, MAX_DISPERSION_STRENGTH),
+        backgroundDimAlpha = backgroundDimAlpha.coerceIn(MIN_BACKGROUND_DIM, MAX_BACKGROUND_DIM),
+        materialPreset = materialPreset.uppercase().takeIf {
+            it in VALID_MATERIAL_PRESETS
+        } ?: DEFAULT_MATERIAL_PRESET,
+        backgroundPreset = backgroundPreset.uppercase().takeIf {
+            it in VALID_BACKGROUND_PRESETS
+        } ?: DEFAULT_BACKGROUND_PRESET,
         qualityPreference = qualityPreference.uppercase().takeIf {
             it in VALID_QUALITY_PREFS
         } ?: DEFAULT_QUALITY_PREF
@@ -293,15 +324,41 @@ data class LiquidGlassSettings(
     companion object {
         const val MIN_BLUR_INTENSITY = 0.0f
         const val MAX_BLUR_INTENSITY = 1.0f
-        const val DEFAULT_BLUR_INTENSITY = 0.72f
+        const val DEFAULT_BLUR_INTENSITY = 0.42f
 
         const val MIN_GLASS_OPACITY = 0.20f
         const val MAX_GLASS_OPACITY = 1.0f
-        const val DEFAULT_GLASS_OPACITY = 0.68f
+        const val DEFAULT_GLASS_OPACITY = 0.36f
 
         const val MIN_SPECULAR_INTENSITY = 0.0f
         const val MAX_SPECULAR_INTENSITY = 1.0f
-        const val DEFAULT_SPECULAR_INTENSITY = 0.78f
+        const val DEFAULT_SPECULAR_INTENSITY = 0.88f
+
+        const val MIN_REFRACTION_STRENGTH = 0.0f
+        const val MAX_REFRACTION_STRENGTH = 1.5f
+        const val DEFAULT_REFRACTION_STRENGTH = 0.86f
+
+        const val MIN_LENS_THICKNESS = 0.25f
+        const val MAX_LENS_THICKNESS = 1.75f
+        const val DEFAULT_LENS_THICKNESS = 1.0f
+
+        const val MIN_SATURATION = 0.7f
+        const val MAX_SATURATION = 1.6f
+        const val DEFAULT_SATURATION = 1.24f
+
+        const val MIN_DISPERSION_STRENGTH = 0.0f
+        const val MAX_DISPERSION_STRENGTH = 1.5f
+        const val DEFAULT_DISPERSION_STRENGTH = 0.82f
+
+        const val MIN_BACKGROUND_DIM = 0.0f
+        const val MAX_BACKGROUND_DIM = 0.65f
+        const val DEFAULT_BACKGROUND_DIM = 0.16f
+
+        const val DEFAULT_MATERIAL_PRESET = "PRISM"
+        val VALID_MATERIAL_PRESETS = setOf("REGULAR", "CLEAR", "CRYSTAL", "PRISM", "TINTED", "AMOLED")
+
+        const val DEFAULT_BACKGROUND_PRESET = "SILVER_ABSTRACT"
+        val VALID_BACKGROUND_PRESETS = GlassBackgroundPreset.entries.map { it.name }.toSet()
 
         const val DEFAULT_QUALITY_PREF = "AUTO"
         val VALID_QUALITY_PREFS = setOf("AUTO", "ULTRA", "HIGH", "BALANCED", "ECO")

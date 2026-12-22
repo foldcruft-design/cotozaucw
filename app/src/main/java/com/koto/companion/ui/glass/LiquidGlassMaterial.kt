@@ -4,9 +4,8 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Physically tuned Koto Liquid Glass material presets.
- * Each material defines independent optical parameters for transparency, refraction,
- * backdrop blur, specular reflection, saturation, chromatic dispersion, thickness shadow,
- * and edge highlight intensity.
+ * Includes the next-gen [PRISM] lens material with ultra-clear center transparency,
+ * volumetric convex refraction, and adjustable RGB chromatic dispersion.
  */
 enum class LiquidGlassMaterial(
     val displayName: String,
@@ -19,76 +18,102 @@ enum class LiquidGlassMaterial(
     val innerShadowAlpha: Float,
     val edgeHighlightAlpha: Float,
     val thicknessDp: Float,
+    val prismRainbowBoost: Float = 0f,
     val defaultTint: Color = Color.Transparent
 ) {
-    /** Adaptive frosted optical glass for standard floating bars, inputs, and controls. */
+    /** Adaptive clear optical glass for standard floating bars, inputs, and controls. */
     REGULAR(
         displayName = "Обычное",
-        baseOpacity = 0.62f,
-        refractionStrength = 0.58f,
-        blurRadiusDp = 18f,
-        specularIntensity = 0.72f,
-        saturation = 1.18f,
-        chromaticDispersion = 0.16f,
-        innerShadowAlpha = 0.16f,
-        edgeHighlightAlpha = 0.78f,
-        thicknessDp = 14f
+        baseOpacity = 0.34f,
+        refractionStrength = 0.68f,
+        blurRadiusDp = 12f,
+        specularIntensity = 0.80f,
+        saturation = 1.20f,
+        chromaticDispersion = 0.24f,
+        innerShadowAlpha = 0.14f,
+        edgeHighlightAlpha = 0.88f,
+        thicknessDp = 18f,
+        prismRainbowBoost = 0.18f
     ),
 
-    /** Highly transparent optical lens glass with pronounced edge refraction. */
+    /** Highly transparent convex lens glass with crisp edge distortion. */
     CLEAR(
         displayName = "Прозрачное",
-        baseOpacity = 0.34f,
-        refractionStrength = 0.88f,
-        blurRadiusDp = 10f,
-        specularIntensity = 0.90f,
-        saturation = 1.24f,
-        chromaticDispersion = 0.28f,
-        innerShadowAlpha = 0.12f,
-        edgeHighlightAlpha = 0.92f,
-        thicknessDp = 16f
+        baseOpacity = 0.18f,
+        refractionStrength = 0.94f,
+        blurRadiusDp = 5f,
+        specularIntensity = 0.94f,
+        saturation = 1.26f,
+        chromaticDispersion = 0.38f,
+        innerShadowAlpha = 0.10f,
+        edgeHighlightAlpha = 0.96f,
+        thicknessDp = 22f,
+        prismRainbowBoost = 0.30f
     ),
 
-    /** Sharp crystalline glass with crisp reflective edges for light bars and dialogs. */
+    /** Sharp crystalline optical glass with luminous beveled rim reflections. */
     CRYSTAL(
         displayName = "Кристалл",
-        baseOpacity = 0.74f,
-        refractionStrength = 0.66f,
-        blurRadiusDp = 22f,
-        specularIntensity = 0.96f,
-        saturation = 1.14f,
-        chromaticDispersion = 0.22f,
+        baseOpacity = 0.42f,
+        refractionStrength = 0.78f,
+        blurRadiusDp = 14f,
+        specularIntensity = 1.0f,
+        saturation = 1.18f,
+        chromaticDispersion = 0.32f,
         innerShadowAlpha = 0.10f,
         edgeHighlightAlpha = 1.0f,
-        thicknessDp = 15f
+        thicknessDp = 20f,
+        prismRainbowBoost = 0.40f
     ),
 
-    /** Subtly tinted optical glass for active indicators, selected controls, and highlights. */
+    /** High-dispersion refractive prism glass inspired by physical curved crystal optics. */
+    PRISM(
+        displayName = "Prism Glass",
+        baseOpacity = 0.15f,
+        refractionStrength = 1.08f,
+        blurRadiusDp = 3.5f,
+        specularIntensity = 1.0f,
+        saturation = 1.32f,
+        chromaticDispersion = 0.92f,
+        innerShadowAlpha = 0.12f,
+        edgeHighlightAlpha = 1.0f,
+        thicknessDp = 24f,
+        prismRainbowBoost = 0.90f
+    ),
+
+    /** Subtly tinted optical glass for active controls and selected pills. */
     TINTED(
         displayName = "Тонированное",
-        baseOpacity = 0.68f,
-        refractionStrength = 0.52f,
-        blurRadiusDp = 16f,
-        specularIntensity = 0.78f,
+        baseOpacity = 0.48f,
+        refractionStrength = 0.56f,
+        blurRadiusDp = 11f,
+        specularIntensity = 0.82f,
         saturation = 1.28f,
-        chromaticDispersion = 0.18f,
+        chromaticDispersion = 0.22f,
         innerShadowAlpha = 0.14f,
-        edgeHighlightAlpha = 0.84f,
-        thicknessDp = 13f,
-        defaultTint = Color(0x18DCE2E8)
+        edgeHighlightAlpha = 0.88f,
+        thicknessDp = 16f,
+        prismRainbowBoost = 0.12f,
+        defaultTint = Color(0x1ADCE4EC)
     ),
 
-    /** Lightweight OLED-safe glass for Pure AMOLED theme with zero washed-out glow. */
+    /** Lightweight OLED-safe glass for Pure AMOLED theme with crisp hairline highlights. */
     AMOLED(
         displayName = "AMOLED",
-        baseOpacity = 0.78f,
-        refractionStrength = 0.30f,
-        blurRadiusDp = 8f,
-        specularIntensity = 0.48f,
-        saturation = 1.05f,
-        chromaticDispersion = 0.08f,
+        baseOpacity = 0.62f,
+        refractionStrength = 0.42f,
+        blurRadiusDp = 6f,
+        specularIntensity = 0.58f,
+        saturation = 1.08f,
+        chromaticDispersion = 0.14f,
         innerShadowAlpha = 0.22f,
-        edgeHighlightAlpha = 0.52f,
-        thicknessDp = 10f
-    )
+        edgeHighlightAlpha = 0.64f,
+        thicknessDp = 12f,
+        prismRainbowBoost = 0.08f
+    );
+
+    companion object {
+        fun fromName(name: String?): LiquidGlassMaterial =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: PRISM
+    }
 }

@@ -34,8 +34,9 @@ import com.koto.companion.ui.theme.LocalLiquidGlassSettings
 
 /**
  * Primary reusable optical Liquid Glass container.
- * Reserve for floating navigation, top control bars, message input capsule,
- * buttons, menus, dialogs, sheets, search bars, and active pills — NOT every list card.
+ * Features genuine liquid deformation on press (directional squash/stretch,
+ * corner morphing via [LiquidGlassMorphEngine], subtle touch-driven tilt, and
+ * live caustic specular tracking).
  */
 @Composable
 fun LiquidGlassContainer(
@@ -45,6 +46,8 @@ fun LiquidGlassContainer(
     sampleBackdrop: Boolean = true,
     overrideTint: Color? = null,
     opacityScale: Float = 1.0f,
+    refractionBoost: Float = 1.0f,
+    thicknessBoost: Float = 1.0f,
     isInsideBackdropSource: Boolean = false,
     padding: PaddingValues = PaddingValues(KotoSpacing.lg),
     onClick: (() -> Unit)? = null,
@@ -52,28 +55,39 @@ fun LiquidGlassContainer(
 ) {
     val g = LocalKotoGlass.current
     val cfg = LocalLiquidGlassSettings.current
-    val shape = RoundedCornerShape(cornerRadius)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val glassTouch = rememberLiquidGlassInteractionState()
 
     val allowMotion = cfg.animationsEnabled && !cfg.reducedMotion
-    val useScale = allowMotion && onClick != null
-    val scale by animateFloatAsState(
-        targetValue = if (useScale && pressed) 0.972f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f),
-        label = "glassContainerScale"
+    val activeTouch = pressed || glassTouch.isPressed
+    val interactive = onClick != null
+
+    val morphProgress by animateFloatAsState(
+        targetValue = if (allowMotion && interactive && activeTouch) 1f else 0f,
+        animationSpec = if (allowMotion) {
+            spring(stiffness = 380f, dampingRatio = 0.62f)
+        } else tween(0),
+        label = "glassMorphPress"
     )
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (onClick != null && pressed) 0.92f else 1f,
-        animationSpec = tween(durationMillis = if (allowMotion) 110 else 0),
-        label = "glassContainerAlpha"
+    // True liquid squash & stretch + slight corner softening under finger pressure
+    val deformX = 1f + morphProgress * 0.022f
+    val deformY = 1f - morphProgress * 0.030f
+    val dynamicCorner by animateDpAsState(
+        targetValue = (cornerRadius.value + morphProgress * 3.5f).dp,
+        animationSpec = if (allowMotion) {
+            spring(stiffness = 420f, dampingRatio = 0.68f)
+        } else tween(0),
+        label = "glassMorphCorner"
     )
+    val tiltX = if (allowMotion && interactive) (-glassTouch.dragDeltaNormalized.y * 2.4f * morphProgress) else 0f
+    val tiltY = if (allowMotion && interactive) (glassTouch.dragDeltaNormalized.x * 2.4f * morphProgress) else 0f
     val specStrength = rememberAnimatedSpecularStrength(glassTouch, allowMotion)
+    val shape = RoundedCornerShape(dynamicCorner)
 
     val elevation = when {
         cfg.batterySaverEffects || cfg.reducedTransparency || g.isAmoled -> 0.dp
-        material == LiquidGlassMaterial.CLEAR -> if (g.isDark) 4.dp else 8.dp
+        material == LiquidGlassMaterial.PRISM || material == LiquidGlassMaterial.CLEAR -> if (g.isDark) 6.dp else 10.dp
         g.isDark -> 4.dp
         else -> 8.dp
     }
@@ -81,22 +95,24 @@ fun LiquidGlassContainer(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = pressAlpha
+                scaleX = deformX
+                scaleY = deformY
+                rotationX = tiltX
+                rotationY = tiltY
+                cameraDistance = 12f * density
             }
             .then(
                 if (elevation > 0.dp) {
                     Modifier.shadow(
                         elevation = elevation,
                         shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (g.isDark) 0.36f else 0.10f),
-                        spotColor = Color.Black.copy(alpha = if (g.isDark) 0.44f else 0.14f)
+                        ambientColor = Color.Black.copy(alpha = if (g.isDark) 0.34f else 0.09f),
+                        spotColor = Color.Black.copy(alpha = if (g.isDark) 0.42f else 0.13f)
                     )
                 } else Modifier
             )
             .clip(shape)
-            .liquidGlassTouchSpecular(glassTouch, enabled = allowMotion && onClick != null)
+            .liquidGlassTouchSpecular(glassTouch, enabled = allowMotion)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
@@ -109,12 +125,14 @@ fun LiquidGlassContainer(
     ) {
         LiquidGlassOpticalSubstrate(
             material = material,
-            cornerRadius = cornerRadius,
+            cornerRadius = dynamicCorner,
             interactionState = glassTouch,
             specularStrength = specStrength,
             overrideTint = overrideTint,
             sampleBackdrop = sampleBackdrop,
             opacityScale = opacityScale,
+            refractionBoost = refractionBoost,
+            thicknessBoost = thicknessBoost,
             isInsideBackdropSource = isInsideBackdropSource,
             modifier = Modifier.matchParentSize()
         )
@@ -132,7 +150,7 @@ fun LiquidGlassMorphPill(
     modifier: Modifier = Modifier,
     heightDp: Dp = 44.dp,
     rectCornerRadius: Dp = 14.dp,
-    material: LiquidGlassMaterial = LiquidGlassMaterial.CLEAR,
+    material: LiquidGlassMaterial = LiquidGlassMaterial.PRISM,
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -160,8 +178,8 @@ fun LiquidGlassMorphPill(
 }
 
 /**
- * Calm, readable, flat surface for catalog rows, settings sections, and long-form content.
- * Eliminates "glass on glass" clutter and avoids applying GPU blur to every LazyColumn card.
+ * Calm, readable, slightly translucent surface for catalog rows, settings sections, and content.
+ * Keeps background imagery softly felt without applying expensive GPU blur to every LazyColumn card.
  */
 @Composable
 fun KotoCalmCard(
@@ -177,18 +195,21 @@ fun KotoCalmCard(
     val shape = RoundedCornerShape(cornerRadius)
 
     val bg = when {
-        highlighted && g.isAmoled -> Color(0xFF14181F)
-        highlighted && g.isDark -> Color(0xFF212630)
-        highlighted -> Color(0xFFFFFFFF)
-        g.isAmoled -> Color(0xFF0D1014)
-        g.isDark -> Color(0xFF181C23)
-        else -> Color(0xFFFFFFFF).copy(alpha = if (cfg.reducedTransparency) 1f else 0.92f)
+        cfg.reducedTransparency && g.isAmoled -> Color(0xFF0E1116)
+        cfg.reducedTransparency && g.isDark -> Color(0xFF1A1F28)
+        cfg.reducedTransparency -> Color(0xFFFFFFFF)
+        highlighted && g.isAmoled -> Color(0xFF141820).copy(alpha = 0.90f)
+        highlighted && g.isDark -> Color(0xFF1E242F).copy(alpha = 0.86f)
+        highlighted -> Color(0xFFFFFFFF).copy(alpha = 0.90f)
+        g.isAmoled -> Color(0xFF0D1016).copy(alpha = 0.86f)
+        g.isDark -> Color(0xFF151921).copy(alpha = 0.78f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.80f)
     }
 
     val borderColor = when {
-        cfg.highContrast -> if (g.isDark) Color.White.copy(alpha = 0.34f) else Color(0xFF14171C).copy(alpha = 0.28f)
+        cfg.highContrast -> if (g.isDark) Color.White.copy(alpha = 0.36f) else Color(0xFF14171C).copy(alpha = 0.28f)
         highlighted -> g.glassBorderStrong
-        else -> g.divider
+        else -> if (g.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.65f)
     }
 
     Column(
@@ -196,7 +217,7 @@ fun KotoCalmCard(
             .fillMaxWidth()
             .clip(shape)
             .background(bg)
-            .border(if (highlighted || cfg.highContrast) 1.dp else 0.7.dp, borderColor, shape)
+            .border(if (highlighted || cfg.highContrast) 1.dp else 0.75.dp, borderColor, shape)
             .then(
                 if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
             )

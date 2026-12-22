@@ -51,6 +51,7 @@ import com.koto.companion.ui.components.ExportJsonDialog
 import com.koto.companion.ui.components.KotoBackdrop
 import com.koto.companion.ui.components.LiquidGlassNavigation
 import com.koto.companion.ui.screens.ChatScreen
+import com.koto.companion.ui.screens.GlassPreviewScreen
 import com.koto.companion.ui.screens.HomeCompanionScreen
 import com.koto.companion.ui.screens.KotoWorkspaceScreen
 import com.koto.companion.ui.screens.LocalModelsScreen
@@ -138,6 +139,12 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.OpenDocument()
                 ) { uri -> if (uri != null) vm.importLocalModelFromSaf(uri) }
 
+                val bgPhotoPickerLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.PickVisualMedia()
+                ) { uri -> if (uri != null) vm.saveCustomBackgroundFromUri(uri) }
+
+                var showGlassPreview by remember { mutableStateOf(false) }
+
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -198,37 +205,42 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(LocalMeasuredDockHeightDp provides effectiveDockHeightDp) {
-                    KotoBackdrop {
-                        Scaffold(
-                            containerColor = Color.Transparent,
-                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                            snackbarHost = {
-                                SnackbarHost(
-                                    hostState = snackbarHostState,
-                                    modifier = Modifier
-                                        .imePadding()
-                                        .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
-                                        .padding(bottom = snackbarBottomDp)
-                                )
-                            }
-                        ) { innerPadding ->
-                            Box(
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(innerPadding)
-                                    .consumeWindowInsets(innerPadding)
-                            ) {
-                                // Live shared optical backdrop: scrolling screens recorded in Layer 1,
-                                // floating navigation dock refracts them live in Layer 2!
-                                LiquidGlassBackdropProvider(
-                                    backdropState = backdropState,
-                                    backdropContent = {
+                                    .imePadding()
+                                    .padding(horizontal = KotoSpacing.md, vertical = KotoSpacing.sm)
+                                    .padding(bottom = snackbarBottomDp)
+                            )
+                        }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding)
+                        ) {
+                            // CRITICAL: KotoBackdrop (real wallpaper + contrast veil) is NOW INSIDE
+                            // backdropContent so the shared GraphicsLayer records BOTH wallpaper AND
+                            // scrolling UI content — floating glass controls genuinely refract it!
+                            LiquidGlassBackdropProvider(
+                                backdropState = backdropState,
+                                backdropContent = {
+                                    KotoBackdrop {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .statusBarsPadding()
                                         ) {
                                             when {
+                                                showGlassPreview -> GlassPreviewScreen(
+                                                    vm = vm,
+                                                    onBack = { showGlassPreview = false }
+                                                )
                                                 showWidgetStudio -> WidgetStudioScreen(vm = vm)
                                                 showLocalModels -> LocalModelsScreen(
                                                     vm = vm,
@@ -246,7 +258,14 @@ class MainActivity : ComponentActivity() {
                                                     onOpenTools = { selectedTab = 2 },
                                                     onOpenWidgets = { showWidgetStudio = true },
                                                     onOpenModels = { showLocalModels = true },
-                                                    onOpenWorkspace = { showKotoWorkspace = true }
+                                                    onOpenWorkspace = { showKotoWorkspace = true },
+                                                    onOpenSettings = { selectedTab = 4 },
+                                                    onOpenGlassPreview = { showGlassPreview = true },
+                                                    onRequestMic = requestMic,
+                                                    onSendQuickPrompt = { prompt ->
+                                                        vm.sendMessage(prompt)
+                                                        selectedTab = 1
+                                                    }
                                                 )
                                                 selectedTab == 1 -> ChatScreen(
                                                     vm = vm,
@@ -286,32 +305,43 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     }
                                                 }
-                                                else -> SettingsMemoryScreen(vm = vm)
+                                                else -> SettingsMemoryScreen(
+                                                    vm = vm,
+                                                    onPickCustomBackground = {
+                                                        bgPhotoPickerLauncher.launch(
+                                                            androidx.activity.result.PickVisualMediaRequest(
+                                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                            )
+                                                        )
+                                                    },
+                                                    onOpenGlassPreview = { showGlassPreview = true }
+                                                )
                                             }
                                         }
-                                    },
-                                    overlayContent = {
-                                        LiquidGlassNavigation(
-                                            destinations = destinations,
-                                            selectedIndex = selectedTab,
-                                            visible = dockVisible,
-                                            onSelect = {
-                                                showWidgetStudio = false
-                                                showLocalModels = false
-                                                showKotoWorkspace = false
-                                                if (it != 3) editingProvider = null
-                                                selectedTab = it
-                                            },
-                                            onMeasuredHeightDp = { h ->
-                                                if (h > 0f && kotlin.math.abs(backdropState.measuredDockHeightDp - h) > 0.5f) {
-                                                    backdropState.measuredDockHeightDp = h
-                                                }
-                                            },
-                                            modifier = Modifier.align(Alignment.BottomCenter)
-                                        )
                                     }
-                                )
-                            }
+                                },
+                                overlayContent = {
+                                    LiquidGlassNavigation(
+                                        destinations = destinations,
+                                        selectedIndex = selectedTab,
+                                        visible = dockVisible,
+                                        onSelect = {
+                                            showGlassPreview = false
+                                            showWidgetStudio = false
+                                            showLocalModels = false
+                                            showKotoWorkspace = false
+                                            if (it != 3) editingProvider = null
+                                            selectedTab = it
+                                        },
+                                        onMeasuredHeightDp = { h ->
+                                            if (h > 0f && kotlin.math.abs(backdropState.measuredDockHeightDp - h) > 0.5f) {
+                                                backdropState.measuredDockHeightDp = h
+                                            }
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomCenter)
+                                    )
+                                }
+                            )
                         }
                     }
                 }
