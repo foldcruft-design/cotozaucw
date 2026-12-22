@@ -225,7 +225,7 @@ class MascotOverlayService : LifecycleService() {
                 startActivity(
                     Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        putExtra(EXTRA_OPEN_CHAT, true)
+                        putExtra(EXTRA_OPEN_ATTACH, true)
                     }
                 )
             },
@@ -242,6 +242,22 @@ class MascotOverlayService : LifecycleService() {
                     Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         putExtra(EXTRA_OPEN_MODELS, true)
+                    }
+                )
+            },
+            onOpenWidgets = {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(com.koto.companion.widgets.EXTRA_OPEN_WIDGETS, true)
+                    }
+                )
+            },
+            onOpenTools = {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        putExtra(EXTRA_OPEN_TOOLS, true)
                     }
                 )
             },
@@ -987,6 +1003,8 @@ class MascotOverlayService : LifecycleService() {
         const val EXTRA_OPEN_CHAT = "extra_open_chat"
         const val EXTRA_OPEN_WORKSPACE = "extra_open_workspace"
         const val EXTRA_OPEN_MODELS = "extra_open_models"
+        const val EXTRA_OPEN_TOOLS = "extra_open_tools"
+        const val EXTRA_OPEN_ATTACH = "extra_open_attach"
         private const val BASE_SIZE_DP = 116
 
         fun start(context: Context) {

@@ -151,6 +151,10 @@ class SettingsStore(private val context: Context) {
 
     val safTreeUriFlow: Flow<String?> = context.dataStore.data.map { it[KEY_SAF_TREE_URI] }
 
+    val onboardingVersionFlow: Flow<Int> = context.dataStore.data.map { prefs ->
+        prefs[KEY_ONBOARDING_VERSION] ?: 0
+    }
+
     val localAiSettingsFlow: Flow<LocalAiSettings> = context.dataStore.data.map { prefs ->
         val rawRouter = prefs[KEY_ROUTER_MODE] ?: RouterMode.BALANCED.name
         val rawProfile = prefs[KEY_PERF_PROFILE] ?: PerformanceProfile.BALANCED.name
@@ -316,6 +320,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setOnboardingCompletedVersion(version: Int = CURRENT_ONBOARDING_VERSION) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_ONBOARDING_VERSION] = version
+        }
+    }
+
     suspend fun saveLocalAiSettings(settings: LocalAiSettings) {
         context.dataStore.edit { prefs ->
             prefs[KEY_ROUTER_MODE] = settings.routerMode.name
@@ -402,6 +412,8 @@ class SettingsStore(private val context: Context) {
         private val KEY_SKIN_ANIM_DISABLED = booleanPreferencesKey("skin_anim_disabled")
         private val KEY_SKIN_PREVIEW_SCALE = floatPreferencesKey("skin_preview_scale")
         private val KEY_SKIN_CUSTOM_JSON = stringPreferencesKey("skin_custom_json")
+        private val KEY_ONBOARDING_VERSION = intPreferencesKey("onboarding_completed_version")
+        const val CURRENT_ONBOARDING_VERSION = 2
         private val skinJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }

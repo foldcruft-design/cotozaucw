@@ -303,6 +303,37 @@ class SafFileManager(private val context: Context) {
         }
     }
 
+    suspend fun overwriteTextFile(
+        fileUriString: String,
+        content: String
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(fileUriString)
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: throw IllegalStateException("Нет прав на запись в выбранный файл")
+
+            var verifiedBytes = 0L
+            context.contentResolver.openInputStream(uri)?.use { checkIn ->
+                val buf = ByteArray(16 * 1024)
+                var read: Int
+                while (checkIn.read(buf).also { read = it } != -1) {
+                    verifiedBytes += read
+                }
+            } ?: throw IllegalStateException("Не удалось проверить сохранённый файл")
+
+            if (verifiedBytes != bytes.size.toLong()) {
+                throw IllegalStateException("Размер после сохранения не совпал ($verifiedBytes из ${bytes.size} Б)")
+            }
+            verifiedBytes
+        }
+    }
+
     suspend fun readTextPreview(
         fileUriString: String,
         mimeType: String,

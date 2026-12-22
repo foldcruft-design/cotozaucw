@@ -1381,5 +1381,50 @@ class KotoCoreTests {
         assertFalse(report.contains("sk-1234567890abcdef12345"))
         assertFalse(report.contains("secret_abc_999"))
     }
+
+    @Test
+    fun onboardingLogic_triggersOnFreshInstallAndMajorUpgradeOnly() {
+        val logic = com.koto.companion.domain.model.OnboardingLogic
+        assertTrue(logic.shouldShowOnboarding(storedVersion = 0, currentVersion = 2))
+        assertTrue(logic.shouldShowOnboarding(storedVersion = 1, currentVersion = 2))
+        assertFalse(logic.shouldShowOnboarding(storedVersion = 2, currentVersion = 2))
+        assertFalse(logic.shouldShowOnboarding(storedVersion = 3, currentVersion = 2))
+
+        val entries = listOf(
+            com.koto.companion.domain.model.DeviceCapabilityEntry(
+                id = com.koto.companion.domain.model.DeviceCapabilityId.SAF_FILES,
+                title = "SAF",
+                reason = "Test",
+                status = com.koto.companion.domain.model.CapabilityStatus.GRANTED
+            ),
+            com.koto.companion.domain.model.DeviceCapabilityEntry(
+                id = com.koto.companion.domain.model.DeviceCapabilityId.OVERLAY,
+                title = "Overlay",
+                reason = "Test",
+                status = com.koto.companion.domain.model.CapabilityStatus.DENIED
+            ),
+            com.koto.companion.domain.model.DeviceCapabilityEntry(
+                id = com.koto.companion.domain.model.DeviceCapabilityId.DEFAULT_ASSISTANT,
+                title = "Assistant",
+                reason = "Test",
+                status = com.koto.companion.domain.model.CapabilityStatus.UNSUPPORTED
+            )
+        )
+        assertEquals(1, logic.countGranted(entries))
+    }
+
+    @Test
+    fun safIntegrityVerifier_checksBytesAndChecksumAndPersistedGrants() {
+        val verifier = com.koto.companion.domain.tools.SafIntegrityVerifier
+        assertTrue(verifier.matches(128L, "abc123", 128L, "ABC123"))
+        assertFalse(verifier.matches(128L, "abc123", 64L, "abc123"))
+        assertFalse(verifier.matches(128L, "abc123", 128L, "def456"))
+        assertFalse(verifier.matches(128L, "", 128L, ""))
+
+        val grants = setOf("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        assertTrue(verifier.isPermissionStillGranted("content://com.android.externalstorage.documents/tree/primary%3ADocuments", grants))
+        assertFalse(verifier.isPermissionStillGranted("content://other", grants))
+        assertFalse(verifier.isPermissionStillGranted(null, grants))
+    }
 }
 

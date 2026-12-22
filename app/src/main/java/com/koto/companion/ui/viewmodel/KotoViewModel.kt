@@ -21,6 +21,7 @@ import com.koto.companion.data.local.LocalModelEntity
 import com.koto.companion.data.local.MemoryEntryEntity
 import com.koto.companion.data.local.MessageEntity
 import com.koto.companion.data.local.NoteEntity
+import com.koto.companion.data.local.SettingsStore
 import com.koto.companion.data.local.TaskEntity
 import com.koto.companion.data.local.WorkspaceIndexEntity
 import com.koto.companion.data.local.WorkspaceSnapshotEntity
@@ -108,6 +109,22 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, PrivacySettings())
     val safTreeUri = settingsStore.safTreeUriFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val onboardingCompletedVersion: StateFlow<Int> = settingsStore.onboardingVersionFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, -1)
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            settingsStore.setOnboardingCompletedVersion(SettingsStore.CURRENT_ONBOARDING_VERSION)
+        }
+    }
+
+    fun showStatus(message: String) {
+        _statusBanner.value = message
+    }
+
+    fun showError(message: String) {
+        _chatError.value = message
+    }
 
     val deviceProfiler = kotoApp.deviceProfiler
     val modelDownloadManager = kotoApp.modelDownloadManager
@@ -1014,6 +1031,77 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun createSafTextFile(name: String, content: String) {
+        val tree = safTreeUri.value ?: run {
+            _chatError.value = "Сначала подключите папку через SAF"
+            return
+        }
+        viewModelScope.launch {
+            safManager.createTextFile(tree, name, content).fold(
+                onSuccess = { item ->
+                    _safFiles.value = safManager.listDirectory(tree)
+                    _statusBanner.value = "Файл «${item.name}» создан (${item.sizeBytes} Б)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось создать файл" }
+            )
+        }
+    }
+
+    fun readSafFileText(item: SafFileItem, onLoaded: (String) -> Unit) {
+        viewModelScope.launch {
+            safManager.readTextPreview(item.uriString, item.mimeType, maxChars = 64_000).fold(
+                onSuccess = { onLoaded(it) },
+                onFailure = { _chatError.value = it.message ?: "Не удалось прочитать файл" }
+            )
+        }
+    }
+
+    fun saveSafFileText(item: SafFileItem, content: String) {
+        viewModelScope.launch {
+            safManager.overwriteTextFile(item.uriString, content).fold(
+                onSuccess = { verifiedBytes ->
+                    safTreeUri.value?.let { _safFiles.value = safManager.listDirectory(it) }
+                    _statusBanner.value = "Сохранено «${item.name}» ($verifiedBytes Б, проверено)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось сохранить файл" }
+            )
+        }
+    }
+
+    fun copySafFile(item: SafFileItem, targetFolder: String) {
+        val tree = safTreeUri.value ?: run {
+            _chatError.value = "Сначала подключите папку через SAF"
+            return
+        }
+        val cleanFolder = targetFolder.trim().ifEmpty { "Копии" }
+        viewModelScope.launch {
+            safManager.copyFileToFolder(item.uriString, tree, cleanFolder).fold(
+                onSuccess = {
+                    _safFiles.value = safManager.listDirectory(tree)
+                    _statusBanner.value = "Скопировано в «$cleanFolder» (SHA-256 проверен)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось скопировать файл" }
+            )
+        }
+    }
+
+    fun moveSafFile(item: SafFileItem, targetFolder: String) {
+        val tree = safTreeUri.value ?: run {
+            _chatError.value = "Сначала подключите папку через SAF"
+            return
+        }
+        val cleanFolder = targetFolder.trim().ifEmpty { "Архив" }
+        viewModelScope.launch {
+            safManager.moveFileToFolder(item.uriString, tree, cleanFolder).fold(
+                onSuccess = {
+                    _safFiles.value = safManager.listDirectory(tree)
+                    _statusBanner.value = "Перемещено в «$cleanFolder» (SHA-256 проверен)"
+                },
+                onFailure = { _chatError.value = it.message ?: "Не удалось переместить файл" }
+            )
+        }
+    }
+
     fun confirmPendingAction() {
         val pending = _pendingConfirmation.value ?: return
         _pendingConfirmation.value = null
@@ -1026,16 +1114,28 @@ class KotoViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 "delete_file" -> {
                     val uri = pending.targetUri ?: return@launch
-                    safManager.deleteItem(uri)
-                    safTreeUri.value?.let { _safFiles.value = safManager.listDirectory(it) }
-                    _statusBanner.value = "Файл удалён"
+                    safManager.deleteItem(uri).fold(
+                        onSuccess = {
+                            safTreeUri.value?.let { _safFiles.value = safManager.listDirectory(it) }
+                            _statusBanner.value = "Файл удалён"
+                        },
+                        onFailure = {
+                            _chatError.value = it.message ?: "Не удалось удалить файл"
+                        }
+                    )
                 }
                 "rename_file" -> {
                     val uri = pending.targetUri ?: return@launch
                     val newName = pending.extraParam ?: return@launch
-                    safManager.renameItem(uri, newName)
-                    safTreeUri.value?.let { _safFiles.value = safManager.listDirectory(it) }
-                    _statusBanner.value = "Файл переименован"
+                    safManager.renameItem(uri, newName).fold(
+                        onSuccess = {
+                            safTreeUri.value?.let { _safFiles.value = safManager.listDirectory(it) }
+                            _statusBanner.value = "Файл переименован в «$newName»"
+                        },
+                        onFailure = {
+                            _chatError.value = it.message ?: "Не удалось переименовать файл"
+                        }
+                    )
                 }
             }
         }

@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,6 +44,8 @@ class FloatingChatWindow(
     private val onOpenAttach: () -> Unit,
     private val onOpenWorkspace: () -> Unit,
     private val onOpenModels: () -> Unit,
+    private val onOpenWidgets: () -> Unit = {},
+    private val onOpenTools: () -> Unit = {},
     private val onClose: () -> Unit,
     private val onSpeak: (String) -> Unit = {},
     private val onRegenerate: (String) -> Unit = {}
@@ -159,9 +162,9 @@ class FloatingChatWindow(
         header.addView(closeBtn)
         container.addView(header)
 
-        // Quick action row (attach, folder/workspace, models)
-        val actionsRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // Compact scrollable quick-actions panel (6 real desktop actions)
+        val actionsScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -169,12 +172,35 @@ class FloatingChatWindow(
                 topMargin = (9 * density).toInt()
             }
         }
+        val actionsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actionsRow.addView(makeSubChip("Сообщение", density) {
+            inputField?.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            inputField?.let { imm?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT) }
+        })
+        actionsRow.addView(makeSubChip("Голос", density) {
+            onMicClick { transcript -> inputField?.setText(transcript) }
+        })
         actionsRow.addView(makeSubChip("Файл", density) {
             onOpenAttach()
             hide()
         })
-        actionsRow.addView(makeSubChip("Проект", density) {
-            onOpenWorkspace()
+        actionsRow.addView(makeSubChip("Виджет", density) {
+            onOpenWidgets()
+            hide()
+        })
+        actionsRow.addView(makeSubChip("Задача", density) {
+            inputField?.setText("Задача: ")
+            inputField?.setSelection(inputField?.text?.length ?: 0)
+            inputField?.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            inputField?.let { imm?.showSoftInput(it, InputMethodManager.SHOW_IMPLICIT) }
+        })
+        actionsRow.addView(makeSubChip("Инструменты", density) {
+            onOpenTools()
             hide()
         })
         modelBadge = makeSubChip("Модели", density) {
@@ -182,11 +208,12 @@ class FloatingChatWindow(
             hide()
         }
         actionsRow.addView(modelBadge)
-        actionsRow.addView(makeSubChip("Индекс", density) {
-            appendMessage(isUser = true, text = "Проиндексируй проект")
-            onSendCommand("Проиндексируй проект")
+        actionsRow.addView(makeSubChip("Проект", density) {
+            onOpenWorkspace()
+            hide()
         })
-        container.addView(actionsRow)
+        actionsScroll.addView(actionsRow)
+        container.addView(actionsScroll)
 
         // Agent progress + cancel
         progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -560,16 +587,20 @@ class FloatingChatWindow(
     private fun makeSubChip(label: String, density: Float, onClick: () -> Unit): TextView =
         TextView(context).apply {
             text = label
+            maxLines = 1
             gravity = Gravity.CENTER
             setTextColor(0xFFD8DEE8L.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
+            setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
             background = GradientDrawable().apply {
                 cornerRadius = 10 * density
-                setColor(0x18FFFFFF)
+                setColor(0x1EFFFFFF)
             }
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = (5 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = (6 * density).toInt()
             }
             setOnClickListener { onClick() }
         }

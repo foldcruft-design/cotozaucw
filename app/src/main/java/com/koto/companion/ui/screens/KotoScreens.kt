@@ -152,15 +152,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.koto.companion.domain.model.GlassBackgroundPreset
+import com.koto.companion.domain.tools.SafFileItem
 import com.koto.companion.ui.glass.LiquidGlassBackgroundResolver
 import com.koto.companion.ui.glass.LiquidGlassContainer
 import com.koto.companion.ui.glass.LiquidGlassMaterial
@@ -180,6 +187,8 @@ fun HomeCompanionScreen(
     onOpenSettings: () -> Unit = {},
     onOpenGlassPreview: () -> Unit = {},
     onOpenSkins: () -> Unit = {},
+    onOpenToolsHub: () -> Unit = {},
+    onOpenDeviceCapabilities: () -> Unit = {},
     onRequestMic: (() -> Unit) -> Unit = {},
     onSendQuickPrompt: (String) -> Unit = {}
 ) {
@@ -323,6 +332,22 @@ fun HomeCompanionScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("Инструменты") },
+                                leadingIcon = { Icon(Icons.Outlined.Build, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onOpenToolsHub()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Возможности устройства") },
+                                leadingIcon = { Icon(Icons.Outlined.Security, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onOpenDeviceCapabilities()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Скины") },
                                 leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
                                 onClick = {
@@ -371,6 +396,34 @@ fun HomeCompanionScreen(
                         onTap = { vm.onMascotTap() },
                         onPet = { vm.onMascotPet() }
                     )
+                    LiquidGlassContainer(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 6.dp, bottom = 10.dp),
+                        material = if (g.isAmoled) LiquidGlassMaterial.AMOLED else LiquidGlassMaterial.PRISM,
+                        cornerRadius = 18.dp,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                        onClick = onOpenToolsHub
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Build,
+                                contentDescription = null,
+                                tint = g.textPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Инструменты",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = g.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                     LiquidGlassContainer(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -1829,11 +1882,15 @@ fun ProviderDetailScreen(
 @Composable
 fun WorkspaceScreen(
     vm: KotoViewModel,
+    initialSection: String = "tasks",
     onPickSafFolder: () -> Unit,
     onRequestCalendar: () -> Unit
 ) {
     val g = LocalKotoGlass.current
-    var section by remember { mutableStateOf("tasks") }
+    var section by remember { mutableStateOf(initialSection) }
+    LaunchedEffect(initialSection) {
+        section = initialSection
+    }
     val notes by vm.notes.collectAsState()
     val tasks by vm.tasks.collectAsState()
     val safFiles by vm.safFiles.collectAsState()
@@ -1843,6 +1900,9 @@ fun WorkspaceScreen(
     val events by vm.calendarEvents.collectAsState()
     val apps by vm.launchableApps.collectAsState()
     val agentRuns by vm.agentRuns.collectAsState()
+    val overlaySettings by vm.overlaySettings.collectAsState()
+    val skinSettings by vm.mascotSkinSettings.collectAsState()
+    val localAiSettings by vm.localAiSettings.collectAsState()
 
     var noteTitle by remember { mutableStateOf("") }
     var noteBody by remember { mutableStateOf("") }
@@ -1850,6 +1910,16 @@ fun WorkspaceScreen(
     var fileSearch by remember { mutableStateOf("") }
     var newFolderName by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
+
+    var showCreateFileDialog by remember { mutableStateOf(false) }
+    var newFileName by remember { mutableStateOf("note.txt") }
+    var newFileBody by remember { mutableStateOf("") }
+    var editingFile by remember { mutableStateOf<SafFileItem?>(null) }
+    var editingContent by remember { mutableStateOf("") }
+    var renamingFile by remember { mutableStateOf<SafFileItem?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+    var transferFile by remember { mutableStateOf<Pair<SafFileItem, Boolean>?>(null) }
+    var transferFolderInput by remember { mutableStateOf("Копии") }
 
     Column(
         modifier = Modifier
@@ -1864,6 +1934,7 @@ fun WorkspaceScreen(
                 "tasks" to "Задачи",
                 "notes" to "Заметки",
                 "files" to "Файлы",
+                "automations" to "Авто",
                 "history" to "История"
             ),
             selectedId = section,
@@ -2018,34 +2089,116 @@ fun WorkspaceScreen(
                                         Icon(Icons.Outlined.CreateNewFolder, contentDescription = "Создать", tint = g.textPrimary)
                                     }
                                 }
-                                KotoSecondaryButton(
-                                    text = if (showHidden) "Скрыть скрытые" else "Показать скрытые",
-                                    onClick = { showHidden = !showHidden }
-                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    KotoSecondaryButton(
+                                        text = "Новый файл",
+                                        icon = Icons.Outlined.NoteAdd,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            newFileName = "note.txt"
+                                            newFileBody = ""
+                                            showCreateFileDialog = true
+                                        }
+                                    )
+                                    KotoSecondaryButton(
+                                        text = if (showHidden) "Скрыть скрытые" else "Скрытые",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { showHidden = !showHidden }
+                                    )
+                                }
                             }
                         }
                     }
                     items(safFiles.filter { showHidden || !hiddenSet.contains(it.uriString) }, key = { it.uriString }) { item ->
                         val isHidden = hiddenSet.contains(item.uriString)
                         KotoGlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.name, style = MaterialTheme.typography.bodyLarge, color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        if (item.isDirectory) "Папка" else "${item.sizeBytes} Б",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = g.textSecondary
-                                    )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(item.name, style = MaterialTheme.typography.bodyLarge, color = g.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (item.isDirectory) "Папка" else "${item.sizeBytes} Б · ${item.mimeType}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = g.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(onClick = { vm.toggleFileHidden(item, isHidden) }) {
+                                        Icon(if (isHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, contentDescription = "Видимость", tint = g.textSecondary)
+                                    }
+                                    IconButton(onClick = {
+                                        renamingFile = item
+                                        renameInput = item.name
+                                    }) {
+                                        Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = "Переименовать", tint = g.textSecondary)
+                                    }
+                                    IconButton(onClick = { vm.requestFileDelete(item) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
+                                    }
                                 }
-                                IconButton(onClick = { vm.toggleFileHidden(item, isHidden) }) {
-                                    Icon(if (isHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, contentDescription = "Видимость", tint = g.textSecondary)
+                                if (!item.isDirectory) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        KotoSecondaryButton(
+                                            text = "Редактировать",
+                                            icon = Icons.Outlined.Edit,
+                                            onClick = {
+                                                vm.readSafFileText(item) { loaded ->
+                                                    editingFile = item
+                                                    editingContent = loaded
+                                                }
+                                            }
+                                        )
+                                        KotoSecondaryButton(
+                                            text = "Копировать",
+                                            icon = Icons.Outlined.ContentCopy,
+                                            onClick = {
+                                                transferFolderInput = "Копии"
+                                                transferFile = item to false
+                                            }
+                                        )
+                                        KotoSecondaryButton(
+                                            text = "Переместить",
+                                            icon = Icons.Outlined.FolderOpen,
+                                            onClick = {
+                                                transferFolderInput = "Архив"
+                                                transferFile = item to true
+                                            }
+                                        )
+                                    }
                                 }
-                                IconButton(onClick = { vm.requestFileRename(item, "renamed_${item.name}") }) {
-                                    Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = "Переименовать", tint = g.textSecondary)
-                                }
-                                IconButton(onClick = { vm.requestFileDelete(item) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
-                                }
+                            }
+                        }
+                    }
+                }
+                "automations" -> {
+                    item {
+                        KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Text("Автоматизации и поведение", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Реальные локальные правила без скрытой телеметрии. Напоминания выполняются через Android WorkManager.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = g.textSecondary
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            SettingToggleRow("Авто-смена скина по времени суток", skinSettings.autoByTimeOfDay) {
+                                vm.setSkinAutoByTime(it)
+                            }
+                            SettingToggleRow("Выгружать локальную модель в игровом режиме", localAiSettings.autoUnloadInGameMode) {
+                                vm.updateLocalAiSettings(localAiSettings.copy(autoUnloadInGameMode = it))
+                            }
+                            SettingToggleRow("Ночной режим маскота (сон)", overlaySettings.nightModeEnabled) {
+                                vm.updateOverlaySettings(overlaySettings.copy(nightModeEnabled = it))
+                            }
+                            SettingToggleRow("Энергосбережение при низком заряде", overlaySettings.autoBatterySaver) {
+                                vm.updateOverlaySettings(overlaySettings.copy(autoBatterySaver = it))
+                            }
+                            SettingToggleRow("Подсказки маскота для напоминаний", overlaySettings.proactiveHintsEnabled) {
+                                vm.updateOverlaySettings(overlaySettings.copy(proactiveHintsEnabled = it))
                             }
                         }
                     }
@@ -2082,6 +2235,123 @@ fun WorkspaceScreen(
             }
         }
     }
+
+    if (showCreateFileDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateFileDialog = false },
+            title = { Text("Новый текстовый файл") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newFileName,
+                        onValueChange = { newFileName = it },
+                        label = { Text("Имя файла (.txt, .md, .json)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = newFileBody,
+                        onValueChange = { newFileBody = it },
+                        label = { Text("Содержимое") },
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.createSafTextFile(newFileName, newFileBody)
+                    showCreateFileDialog = false
+                }) { Text("Создать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateFileDialog = false }) { Text("Отмена") }
+            }
+        )
+    }
+
+    editingFile?.let { file ->
+        val canSave = file.mimeType != "application/pdf"
+        AlertDialog(
+            onDismissRequest = { editingFile = null },
+            title = { Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                OutlinedTextField(
+                    value = editingContent,
+                    onValueChange = { if (canSave) editingContent = it },
+                    readOnly = !canSave,
+                    minLines = 8,
+                    maxLines = 14,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                if (canSave) {
+                    TextButton(onClick = {
+                        vm.saveSafFileText(file, editingContent)
+                        editingFile = null
+                    }) { Text("Сохранить") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingFile = null }) { Text("Закрыть") }
+            }
+        )
+    }
+
+    renamingFile?.let { file ->
+        AlertDialog(
+            onDismissRequest = { renamingFile = null },
+            title = { Text("Переименовать файл") },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    label = { Text("Новое имя") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = renameInput.trim()
+                    if (clean.isNotEmpty()) {
+                        vm.requestFileRename(file, clean)
+                        renamingFile = null
+                    }
+                }) { Text("Далее") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingFile = null }) { Text("Отмена") }
+            }
+        )
+    }
+
+    transferFile?.let { (file, isMove) ->
+        AlertDialog(
+            onDismissRequest = { transferFile = null },
+            title = { Text(if (isMove) "Переместить «${file.name}»" else "Копировать «${file.name}»") },
+            text = {
+                OutlinedTextField(
+                    value = transferFolderInput,
+                    onValueChange = { transferFolderInput = it },
+                    label = { Text("Подпапка внутри выбранной SAF-папки") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (isMove) vm.moveSafFile(file, transferFolderInput)
+                    else vm.copySafFile(file, transferFolderInput)
+                    transferFile = null
+                }) { Text(if (isMove) "Переместить" else "Копировать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { transferFile = null }) { Text("Отмена") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -2089,7 +2359,8 @@ fun SettingsMemoryScreen(
     vm: KotoViewModel,
     onPickCustomBackground: () -> Unit = {},
     onOpenGlassPreview: () -> Unit = {},
-    onOpenDiagnostics: () -> Unit = {}
+    onOpenDiagnostics: () -> Unit = {},
+    onOpenDeviceCapabilities: () -> Unit = {}
 ) {
     val g = LocalKotoGlass.current
     val overlay by vm.overlaySettings.collectAsState()
@@ -2526,6 +2797,31 @@ fun SettingsMemoryScreen(
                     IconButton(onClick = { vm.requestDeleteMemory(entry) }) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
                     }
+                }
+            }
+        }
+
+        item {
+            KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Возможности устройства", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                        Text(
+                            "Живые статусы SAF, оверлея, микрофона, фото, камеры и помощника",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = g.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    KotoSecondaryButton(
+                        text = "Открыть",
+                        icon = Icons.Outlined.Security,
+                        onClick = onOpenDeviceCapabilities
+                    )
                 }
             }
         }
