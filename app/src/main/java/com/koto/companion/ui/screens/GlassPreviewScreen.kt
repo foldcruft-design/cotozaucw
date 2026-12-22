@@ -59,7 +59,6 @@ import com.koto.companion.ui.components.ChatInsetsMath
 import com.koto.companion.ui.components.KotoGlassCard
 import com.koto.companion.ui.components.KotoSegmentedBar
 import com.koto.companion.ui.components.LiquidGlassSlider
-import com.koto.companion.ui.components.SettingToggleRow
 import com.koto.companion.ui.glass.LiquidGlassBackdropProvider
 import com.koto.companion.ui.glass.LiquidGlassBackgroundResolver
 import com.koto.companion.ui.glass.LiquidGlassContainer

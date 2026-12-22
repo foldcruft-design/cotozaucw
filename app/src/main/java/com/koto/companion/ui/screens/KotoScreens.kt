@@ -2480,7 +2480,7 @@ fun SettingsMemoryScreen(
 }
 
 @Composable
-private fun SettingToggleRow(
+internal fun SettingToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
