@@ -1330,4 +1330,56 @@ class KotoCoreTests {
         assertEquals("custom_01", raw.customSkins.first().id)
         assertEquals(listOf(MascotPose.FRONT, MascotPose.SIDE_LEFT), raw.customSkins.first().supportedPoses)
     }
+
+    @Test
+    fun diagnosticsReport_scrubsSecretsAndFormatsHardwareSummary() {
+        val snap = com.koto.companion.domain.model.DiagnosticsSnapshot(
+            appVersion = "2.1.0",
+            androidSdk = 35,
+            deviceModel = "CPH2581",
+            manufacturer = "OnePlus",
+            socName = "Snapdragon 8 Gen 2",
+            abi = "arm64-v8a",
+            cpuCores = 8,
+            totalRamMb = 16384L,
+            availableRamMb = 9200L,
+            freeStorageMb = 48000L,
+            batteryTempC = 34.5f,
+            thermalLabel = "Нормальная",
+            nativeLibraryLoaded = true,
+            hasLlamaCpp = true,
+            llamaTag = "b5401",
+            vulkanCompiled = false,
+            gpuOffloadSupported = false,
+            npuSupported = false,
+            neon = true,
+            fp16 = true,
+            dotprod = true,
+            i8mm = true,
+            loadedModelName = "Qwen3-4B-Q4_K_M",
+            loadedArch = "qwen3",
+            activeBackend = "CPU ARM64 NEON",
+            activeCtx = 4096,
+            activeKvType = "F16",
+            lastDecodeTokPerSec = 11.4,
+            lastErrorCode = null,
+            statusNote = "api_key=sk-1234567890abcdef12345 ok",
+            overlayGranted = true,
+            micGranted = true,
+            notificationsGranted = true,
+            calendarGranted = false,
+            agentToolCount = 16,
+            lastAgentStatus = "token: secret_abc_999",
+            activeSkinId = "business"
+        )
+        val report = com.koto.companion.domain.model.DiagnosticsReportBuilder.formatPlainText(snap)
+        assertTrue(report.contains("OnePlus CPH2581"))
+        assertTrue(report.contains("b5401"))
+        assertTrue(report.contains("NPU поддерживается: нет"))
+        assertTrue(report.contains("Qwen3-4B-Q4_K_M"))
+        assertTrue(report.contains("[REDACTED]"))
+        assertFalse(report.contains("sk-1234567890abcdef12345"))
+        assertFalse(report.contains("secret_abc_999"))
+    }
 }
+

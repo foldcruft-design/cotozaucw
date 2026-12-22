@@ -597,11 +597,11 @@ private fun SkinMiniCard(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Preview stage (full-body cat, crisp & static for grid performance)
+            // Preview stage (full-body cat, crisp & static for grid performance, unobstructed silhouette)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.02f)
+                    .aspectRatio(1.0f)
             ) {
                 StaticSkinThumbnail(
                     skin = skin,
@@ -610,50 +610,13 @@ private fun SkinMiniCard(
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 )
 
-                // Top-left active dot or multi-angle badge
-                if (isActive) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(accent.copy(alpha = 0.28f))
-                            .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "Активен",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
-                } else if (skin.isMultiAngle) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.Black.copy(alpha = 0.36f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "${skin.supportedPoses.size} угл.",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFE7ECF2),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Top-right favorite button
+                // Top-right favorite button (small, never overlaps ears)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(28.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.30f))
+                        .background(Color.Black.copy(alpha = 0.28f))
                         .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
                         .clickable { onToggleFavorite() },
                     contentAlignment = Alignment.Center
@@ -662,75 +625,88 @@ private fun SkinMiniCard(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = "В избранное",
                         tint = if (isFavorite) Color(0xFFFF7A90) else Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
 
-            // Frosted bottom info bar
+            // Frosted bottom info bar (active dot + multi-angle count + apply button)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.34f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .border(
+                        width = 1.dp,
+                        color = if (isActive) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     .padding(horizontal = 9.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = skin.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
+                    }
                     Text(
-                        text = skin.category.label,
-                        fontSize = 10.5.sp,
-                        color = Color(0xFFD2DBE6).copy(alpha = 0.86f),
+                        text = skin.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isActive) accent.copy(alpha = 0.30f)
-                                else Color.White.copy(alpha = 0.16f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isActive) accent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.28f),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable(onClick = onApply)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            if (isActive) {
-                                Icon(
-                                    Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
-                            Text(
-                                text = if (isActive) "Выбран" else "Применить",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1
+                }
+                Text(
+                    text = if (skin.isMultiAngle) "${skin.category.label} · ${skin.supportedPoses.size} угл." else skin.category.label,
+                    fontSize = 10.5.sp,
+                    color = Color(0xFFD2DBE6).copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isActive) accent.copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.14f)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (isActive) accent.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .clickable(onClick = onApply)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isActive) {
+                            Icon(
+                                Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
                             )
                         }
+                        Text(
+                            text = if (isActive) "Активен" else "Применить",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
+                        )
                     }
                 }
             }

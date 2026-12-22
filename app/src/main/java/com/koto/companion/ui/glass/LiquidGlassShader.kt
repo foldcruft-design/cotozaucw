@@ -100,7 +100,7 @@ object LiquidGlassShader {
             float2 refractShift = -n * bendMag + centerPull;
 
             // Real wavelength-dependent RGB chromatic aberration at lens bevel
-            float dispMag = (0.08 + 0.92 * fresnel) * thick * 0.34 * uDispersion;
+            float dispMag = (0.04 + 0.96 * fresnel) * thick * 0.16 * uDispersion;
             float2 dispVec = -n * dispMag;
 
             float2 maxCoord = max(safeSize - float2(1.0), float2(0.0));
@@ -118,8 +118,8 @@ object LiquidGlassShader {
                 if (uPrismEnabled > 0.5) {
                     float anglePhase = atan(n.y, n.x) / 6.28318 + 0.12;
                     half3 prismColor = spectralPalette(anglePhase);
-                    float fringe = fresnel * (1.0 - smoothstep(0.0, 0.42, depth));
-                    refracted = mix(refracted, clamp(refracted + prismColor * half(0.45), half3(0.0), half3(1.0)), half(fringe * uDispersion * 0.42));
+                    float fringe = fresnel * (1.0 - smoothstep(0.0, 0.36, depth));
+                    refracted = mix(refracted, clamp(refracted + prismColor * half(0.24), half3(0.0), half3(1.0)), half(fringe * uDispersion * 0.15));
                 }
             } else {
                 refracted = sG.rgb;
@@ -129,7 +129,7 @@ object LiquidGlassShader {
 
             // Center stays ultra-clear; delicate silver/graphite tint rises gently toward thicker rim
             half3 bodyTone = mix(half3(0.97, 0.98, 1.0), half3(0.11, 0.13, 0.16), half(uIsDark));
-            float bodyMix = clamp(uOpacity * (0.34 + 0.36 * fresnel), 0.0, 0.88);
+            float bodyMix = clamp(uOpacity * (0.40 + 0.32 * fresnel), 0.0, 0.88);
             half3 tinted = mix(refracted, bodyTone, half(bodyMix));
             tinted = mix(tinted, uTint.rgb, half(uTint.a * 0.52));
 
@@ -149,7 +149,7 @@ object LiquidGlassShader {
             half3 prismGlint = half3(0.0);
             if (uPrismEnabled > 0.5 && uDispersion > 0.05) {
                 float pPhase = atan(n.y, n.x) / 6.28318 + fragCoord.x / max(safeSize.x * 1.8, 1.0);
-                prismGlint = spectralPalette(pPhase) * half(rimLine * uDispersion * 0.30 * uSpecular);
+                prismGlint = spectralPalette(pPhase) * half(rimLine * uDispersion * 0.12 * uSpecular);
             }
 
             // Dynamic caustic sheen following touch / drag position

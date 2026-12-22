@@ -2088,7 +2088,8 @@ fun WorkspaceScreen(
 fun SettingsMemoryScreen(
     vm: KotoViewModel,
     onPickCustomBackground: () -> Unit = {},
-    onOpenGlassPreview: () -> Unit = {}
+    onOpenGlassPreview: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val g = LocalKotoGlass.current
     val overlay by vm.overlaySettings.collectAsState()
@@ -2525,6 +2526,31 @@ fun SettingsMemoryScreen(
                     IconButton(onClick = { vm.requestDeleteMemory(entry) }) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = "Удалить", tint = g.danger)
                     }
+                }
+            }
+        }
+
+        item {
+            KotoGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Диагностика", style = MaterialTheme.typography.titleMedium, color = g.textPrimary)
+                        Text(
+                            "RAM, температура, llama.cpp, разрешения и экспорт без ключей",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = g.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    KotoSecondaryButton(
+                        text = "Открыть",
+                        icon = Icons.Outlined.Memory,
+                        onClick = onOpenDiagnostics
+                    )
                 }
             }
         }

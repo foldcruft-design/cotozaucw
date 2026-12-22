@@ -416,6 +416,29 @@ private fun GfmTableView(
     val borderColor = if (isUserBubble) baseColor.copy(alpha = 0.25f) else palette.glassBorder
     val headerBg = if (isUserBubble) Color.White.copy(alpha = 0.1f) else palette.buttonSubtleBg
 
+    fun plainLength(spans: List<InlineSpan>): Int = spans.sumOf { sp ->
+        when (sp) {
+            is InlineSpan.Text -> sp.text.length
+            is InlineSpan.Bold -> plainLength(sp.children)
+            is InlineSpan.Italic -> plainLength(sp.children)
+            is InlineSpan.Strike -> plainLength(sp.children)
+            is InlineSpan.Code -> sp.code.length + 2
+            is InlineSpan.InlineMath -> LatexAstParser.toPrettyUnicode(sp.latex).length
+            is InlineSpan.Link -> sp.label.length
+        }
+    }
+
+    val colWidthsDp = remember(table) {
+        table.headers.indices.map { cIdx ->
+            var maxLen = plainLength(table.headers[cIdx])
+            for (row in table.rows) {
+                val cellLen = plainLength(row.getOrNull(cIdx).orEmpty())
+                if (cellLen > maxLen) maxLen = cellLen
+            }
+            (maxLen * 8.2f + 24f).coerceIn(78f, 220f).dp
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -425,14 +448,14 @@ private fun GfmTableView(
     ) {
         Column {
             Row(modifier = Modifier.background(headerBg)) {
-                table.headers.forEach { cell ->
+                table.headers.forEachIndexed { cIdx, cell ->
                     Text(
                         text = buildInlineAnnotated(cell, baseColor, isUserBubble, palette),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = baseColor,
                         modifier = Modifier
-                            .width(IntrinsicSize.Max)
+                            .width(colWidthsDp[cIdx])
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
@@ -447,7 +470,7 @@ private fun GfmTableView(
                             style = MaterialTheme.typography.bodyMedium,
                             color = baseColor,
                             modifier = Modifier
-                                .width(IntrinsicSize.Max)
+                                .width(colWidthsDp[cIdx])
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -641,7 +664,27 @@ private fun LatexNodeView(
             }
         }
         is LatexNode.Accent -> {
-            Box(contentAlignment = Alignment.TopCenter) {
+            val markGlyph = when (node.mark) {
+                "\u20D7" -> "→"
+                "\u0304" -> "¯"
+                "\u0302" -> "ˆ"
+                "\u0303" -> "˜"
+                "\u0307" -> "˙"
+                else -> node.mark
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 1.dp)
+            ) {
+                Text(
+                    text = markGlyph,
+                    fontSize = (fontSize.value * 0.65f).coerceAtLeast(8.5f).sp,
+                    lineHeight = (fontSize.value * 0.6f).coerceAtLeast(8f).sp,
+                    fontFamily = FontFamily.Serif,
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false
+                )
                 LatexNodeView(node.base, fontSize, color)
             }
         }

@@ -49,8 +49,8 @@ object MascotSkinCatalog {
         MascotSkinSpec(
             id = "business",
             name = "Business",
-            subtitle = "Строгий костюм · 6 углов",
-            description = "Деловой графитовый костюм, белая рубашка и алый галстук. Полный набор ракурсов.",
+            subtitle = "Строгий костюм · 5 углов",
+            description = "Классический серый Koto в графитовом костюме, белой рубашке и алом галстуке (5 ракурсов).",
             category = SkinCategory.STYLE,
             atmosphere = SkinAtmosphere.GRAPHITE_EXEC,
             accentArgb = 0xFFD65A64L,
@@ -64,8 +64,7 @@ object MascotSkinCatalog {
                 MascotPose.THREE_QUARTER_RIGHT,
                 MascotPose.THREE_QUARTER_LEFT,
                 MascotPose.SIDE_RIGHT,
-                MascotPose.SIDE_LEFT,
-                MascotPose.BACK
+                MascotPose.SIDE_LEFT
             )
         ),
         MascotSkinSpec(
@@ -116,8 +115,8 @@ object MascotSkinCatalog {
         MascotSkinSpec(
             id = "snow",
             name = "Snow",
-            subtitle = "Белоснежный и лёд",
-            description = "Снежный пушистый котёнок с голубыми глазами в атмосфере прозрачного зимнего стекла.",
+            subtitle = "Зимняя куртка и шарф",
+            description = "Классический серый Koto в белой пуховой куртке с мехом и ледяном вязаном шарфе.",
             category = SkinCategory.FANTASY,
             atmosphere = SkinAtmosphere.ICY_SNOW,
             accentArgb = 0xFFBAE6FDL,
@@ -131,8 +130,8 @@ object MascotSkinCatalog {
         MascotSkinSpec(
             id = "dark",
             name = "Dark",
-            subtitle = "Обсидиановая ночь",
-            description = "Глубокий угольный окрас с янтарным взглядом и мягким обсидиановым переливом.",
+            subtitle = "Чёрное шерстяное пальто",
+            description = "Классический серый Koto в строгом матовом чёрном пальто на обсидиановом фоне.",
             category = SkinCategory.FANTASY,
             atmosphere = SkinAtmosphere.OBSIDIAN_SHIMMER,
             accentArgb = 0xFFF5B759L,
@@ -230,7 +229,7 @@ object MascotSkinCatalog {
                 MascotPose.THREE_QUARTER_LEFT -> ResolvedSkinDrawable(R.drawable.koto_skin_business_tq_left)
                 MascotPose.SIDE_RIGHT -> ResolvedSkinDrawable(R.drawable.koto_skin_business_side_right)
                 MascotPose.SIDE_LEFT -> ResolvedSkinDrawable(R.drawable.koto_skin_business_side_left)
-                MascotPose.BACK, MascotPose.BACK_THREE_QUARTER -> ResolvedSkinDrawable(R.drawable.koto_skin_business_back)
+                MascotPose.BACK, MascotPose.BACK_THREE_QUARTER -> ResolvedSkinDrawable(R.drawable.koto_skin_business_front)
             }
             "developer" -> singleAngle(R.drawable.koto_skin_developer_front, pose)
             "gentleman" -> singleAngle(R.drawable.koto_skin_gentleman_front, pose)

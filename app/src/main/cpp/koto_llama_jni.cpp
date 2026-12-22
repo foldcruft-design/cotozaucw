@@ -44,6 +44,10 @@
 #define KOTO_LLAMA_HAS_META_VAL_STR 0
 #endif
 
+#ifndef KOTO_LLAMA_HAS_PENALTIES
+#define KOTO_LLAMA_HAS_PENALTIES 0
+#endif
+
 #define LOG_TAG "KotoLlamaJNI"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
@@ -621,6 +625,7 @@ Java_com_koto_companion_data_localai_LlamaBridge_nativeGenerateStream(
         jfloat topP,
         jint topK,
         jfloat minP,
+        jfloat repeatPenalty,
         jint seed,
         jobject callback) {
 #if !KOTO_HAS_LLAMA_CPP
@@ -722,6 +727,12 @@ Java_com_koto_companion_data_localai_LlamaBridge_nativeGenerateStream(
 
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     llama_sampler* smpl = llama_sampler_chain_init(sparams);
+#if KOTO_LLAMA_HAS_PENALTIES
+    float clampedRepeat = repeatPenalty < 1.0f ? 1.0f : (repeatPenalty > 1.35f ? 1.35f : repeatPenalty);
+    if (clampedRepeat > 1.001f) {
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(64, clampedRepeat, 0.0f, 0.0f));
+    }
+#endif
     if (temperature <= 0.01f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
     } else {

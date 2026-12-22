@@ -51,6 +51,7 @@ import com.koto.companion.ui.components.ExportJsonDialog
 import com.koto.companion.ui.components.KotoBackdrop
 import com.koto.companion.ui.components.LiquidGlassNavigation
 import com.koto.companion.ui.screens.ChatScreen
+import com.koto.companion.ui.screens.DiagnosticsScreen
 import com.koto.companion.ui.screens.GlassPreviewScreen
 import com.koto.companion.ui.screens.HomeCompanionScreen
 import com.koto.companion.ui.screens.KotoWorkspaceScreen
@@ -145,6 +146,7 @@ class MainActivity : ComponentActivity() {
 
                 var showGlassPreview by remember { mutableStateOf(false) }
                 var showSkinsGallery by remember { mutableStateOf(false) }
+                var showDiagnostics by remember { mutableStateOf(false) }
 
                 val customSkinImportLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument()
@@ -246,6 +248,10 @@ class MainActivity : ComponentActivity() {
                                                     vm = vm,
                                                     onBack = { showGlassPreview = false }
                                                 )
+                                                showDiagnostics -> DiagnosticsScreen(
+                                                    vm = vm,
+                                                    onBack = { showDiagnostics = false }
+                                                )
                                                 showSkinsGallery -> com.koto.companion.ui.screens.SkinsGalleryScreen(
                                                     vm = vm,
                                                     onImportCustomSkin = {
@@ -329,7 +335,8 @@ class MainActivity : ComponentActivity() {
                                                             )
                                                         )
                                                     },
-                                                    onOpenGlassPreview = { showGlassPreview = true }
+                                                    onOpenGlassPreview = { showGlassPreview = true },
+                                                    onOpenDiagnostics = { showDiagnostics = true }
                                                 )
                                             }
                                         }
@@ -342,6 +349,7 @@ class MainActivity : ComponentActivity() {
                                         visible = dockVisible,
                                         onSelect = {
                                             showGlassPreview = false
+                                            showDiagnostics = false
                                             showSkinsGallery = false
                                             showWidgetStudio = false
                                             showLocalModels = false

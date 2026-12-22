@@ -102,6 +102,8 @@ class KotoVoiceEngine(private val context: Context) {
             // Skip raw plot / code blocks so TTS reads the natural explanation instead of punctuation
             .replace(Regex("```plot[\\s\\S]*?```", RegexOption.IGNORE_CASE), " график функции ")
             .replace(Regex("```[A-Za-z0-9_+\\-]*\\s*[\\s\\S]*?```"), " фрагмент кода ")
+            .replace(Regex("\\{\\s*\"tool\"\\s*:[\\s\\S]*?\\}"), " ")
+            .replace(Regex("</?[a-zA-Z][a-zA-Z0-9_-]*(?:\\s[^>]*)?>"), " ")
             .replace(Regex("\\$\\$[\\s\\S]*?\\$\\$"), " формула ")
             .replace(Regex("\\\\\\[[\\s\\S]*?\\\\]"), " формула ")
             .replace(Regex("\\\\ce\\{([^}]+)\\}"), "$1")

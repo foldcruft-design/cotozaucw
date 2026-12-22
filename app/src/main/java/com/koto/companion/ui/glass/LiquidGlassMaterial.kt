@@ -29,11 +29,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 12f,
         specularIntensity = 0.80f,
         saturation = 1.20f,
-        chromaticDispersion = 0.24f,
+        chromaticDispersion = 0.10f,
         innerShadowAlpha = 0.14f,
-        edgeHighlightAlpha = 0.88f,
+        edgeHighlightAlpha = 0.86f,
         thicknessDp = 18f,
-        prismRainbowBoost = 0.18f
+        prismRainbowBoost = 0.06f
     ),
 
     /** Highly transparent convex lens glass with crisp edge distortion. */
@@ -44,11 +44,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 5f,
         specularIntensity = 0.94f,
         saturation = 1.26f,
-        chromaticDispersion = 0.38f,
+        chromaticDispersion = 0.18f,
         innerShadowAlpha = 0.10f,
-        edgeHighlightAlpha = 0.96f,
+        edgeHighlightAlpha = 0.94f,
         thicknessDp = 22f,
-        prismRainbowBoost = 0.30f
+        prismRainbowBoost = 0.12f
     ),
 
     /** Sharp crystalline optical glass with luminous beveled rim reflections. */
@@ -59,11 +59,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 14f,
         specularIntensity = 1.0f,
         saturation = 1.18f,
-        chromaticDispersion = 0.32f,
+        chromaticDispersion = 0.16f,
         innerShadowAlpha = 0.10f,
-        edgeHighlightAlpha = 1.0f,
+        edgeHighlightAlpha = 0.96f,
         thicknessDp = 20f,
-        prismRainbowBoost = 0.40f
+        prismRainbowBoost = 0.14f
     ),
 
     /** High-dispersion refractive prism glass inspired by physical curved crystal optics. */
@@ -74,11 +74,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 3.5f,
         specularIntensity = 1.0f,
         saturation = 1.32f,
-        chromaticDispersion = 0.92f,
+        chromaticDispersion = 0.28f,
         innerShadowAlpha = 0.12f,
-        edgeHighlightAlpha = 1.0f,
+        edgeHighlightAlpha = 0.98f,
         thicknessDp = 24f,
-        prismRainbowBoost = 0.90f
+        prismRainbowBoost = 0.22f
     ),
 
     /** Subtly tinted optical glass for active controls and selected pills. */
@@ -89,11 +89,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 11f,
         specularIntensity = 0.82f,
         saturation = 1.28f,
-        chromaticDispersion = 0.22f,
+        chromaticDispersion = 0.08f,
         innerShadowAlpha = 0.14f,
-        edgeHighlightAlpha = 0.88f,
+        edgeHighlightAlpha = 0.86f,
         thicknessDp = 16f,
-        prismRainbowBoost = 0.12f,
+        prismRainbowBoost = 0.05f,
         defaultTint = Color(0x1ADCE4EC)
     ),
 
@@ -105,11 +105,11 @@ enum class LiquidGlassMaterial(
         blurRadiusDp = 6f,
         specularIntensity = 0.58f,
         saturation = 1.08f,
-        chromaticDispersion = 0.14f,
+        chromaticDispersion = 0.05f,
         innerShadowAlpha = 0.22f,
-        edgeHighlightAlpha = 0.64f,
+        edgeHighlightAlpha = 0.62f,
         thicknessDp = 12f,
-        prismRainbowBoost = 0.08f
+        prismRainbowBoost = 0.02f
     );
 
     companion object {

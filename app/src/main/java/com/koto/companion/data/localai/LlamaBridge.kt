@@ -188,13 +188,14 @@ object LlamaBridge {
         topP: Float,
         topK: Int,
         minP: Float,
+        repeatPenalty: Float = 1.08f,
         seed: Int,
         callback: LlamaTokenCallback
     ): NativeGenerateResult {
         if (!isLibraryLoaded) {
             return NativeGenerateResult(ok = false, errorCode = "NO_LIBRARY", error = "Нативный движок llama.cpp недоступен")
         }
-        val raw = nativeGenerateStream(prompt, maxTokens, temperature, topP, topK, minP, seed, callback)
+        val raw = nativeGenerateStream(prompt, maxTokens, temperature, topP, topK, minP, repeatPenalty, seed, callback)
         return runCatching {
             val obj = json.parseToJsonElement(raw).jsonObject
             NativeGenerateResult(
@@ -263,6 +264,7 @@ object LlamaBridge {
         topP: Float,
         topK: Int,
         minP: Float,
+        repeatPenalty: Float,
         seed: Int,
         callback: LlamaTokenCallback
     ): String

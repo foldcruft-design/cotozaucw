@@ -376,6 +376,7 @@ class LocalInferenceEngine(
                     topP = sampling.topP,
                     topK = sampling.topK,
                     minP = sampling.minP,
+                    repeatPenalty = sampling.repeatPenalty,
                     seed = (System.currentTimeMillis() and 0x7FFFFFFFL).toInt(),
                     callback = object : LlamaTokenCallback {
                         override fun onToken(piece: String) {
@@ -424,6 +425,7 @@ class LocalInferenceEngine(
                         topP = 0.8f,
                         topK = 20,
                         minP = 0.05f,
+                        repeatPenalty = sampling.repeatPenalty.coerceAtLeast(1.08f),
                         seed = ((System.currentTimeMillis() + 31L) and 0x7FFFFFFFL).toInt(),
                         callback = object : LlamaTokenCallback {
                             override fun onToken(piece: String) {
@@ -463,8 +465,9 @@ class LocalInferenceEngine(
                 genResult.ok && genResult.stopped -> "Остановлено пользователем"
                 genResult.ok -> String.format(
                     Locale.US,
-                    "%.1f tok/s · ctx %d · %s",
+                    "%.1f tok/s · %d ток. · ctx %d · %s",
                     genResult.decodeTokPerSec,
+                    genResult.generatedTokens,
                     _state.value.activeCtx,
                     _state.value.activeKvType.ifBlank { "F16" }
                 )
